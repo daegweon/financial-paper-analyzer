@@ -267,6 +267,10 @@ def test_provider_selection_does_not_silently_fallback(monkeypatch):
 
 def test_gemini_health_reports_free_tier_data_notice(monkeypatch):
     from fastapi.testclient import TestClient
+    monkeypatch.setattr(module, "SUPABASE_URL", "https://mock.supabase.test")
+    monkeypatch.setattr(module, "SUPABASE_KEY", "sb_publishable_synthetic")
+    monkeypatch.setattr(module, "SERVICE_ROLE_KEY", "sb_secret_synthetic")
+    monkeypatch.setattr(module, "WORKER_PROBE_REQUIRED", False)
     monkeypatch.setattr(module, "AI_PROVIDER", "gemini")
     monkeypatch.setattr(module, "GEMINI_API_KEY", "test-key")
     monkeypatch.setattr(module, "GEMINI_MODEL", "gemini-3.5-flash-lite")
@@ -278,6 +282,20 @@ def test_gemini_health_reports_free_tier_data_notice(monkeypatch):
     assert response.json()["model"] == "gemini-3.5-flash-lite"
     assert response.json()["fallback_model"] == "gemini-3.6-flash"
     assert response.json()["free_tier_data_notice"] is True
+
+
+def test_gemini_key_alone_does_not_enable_analysis(monkeypatch):
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(module, "SUPABASE_URL", "")
+    monkeypatch.setattr(module, "SUPABASE_KEY", "")
+    monkeypatch.setattr(module, "SERVICE_ROLE_KEY", "")
+    monkeypatch.setattr(module, "AI_PROVIDER", "gemini")
+    monkeypatch.setattr(module, "GEMINI_API_KEY", "test-key")
+    payload = TestClient(module.app).get("/health").json()
+    assert payload["status"] == "ok"
+    assert payload["analysis_mode"] == "paused"
+    assert payload["analysis_ready"] is False
+    assert payload["model"] is None
 
 
 

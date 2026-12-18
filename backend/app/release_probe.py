@@ -10,7 +10,7 @@ import json
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-LIVE_API_ORIGIN = "https://papersignal-api-production.up.railway.app"
+LIVE_API_ORIGIN = "https://financial-paper-analyzer-production.up.railway.app"
 HEALTH_URL = LIVE_API_ORIGIN + "/health"
 NO_AUTH_URL = (
     LIVE_API_ORIGIN

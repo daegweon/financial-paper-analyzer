@@ -115,4 +115,11 @@ def test_health_request_never_sends_credentials():
     mock = FakeOpener()
     probe_live_api(mock)
     assert len(mock.calls) == 2
-    assert all(path.startswith("https://papersignal-api-production.up.railway.app/") for path in mock.calls)
+    assert all(path.startswith("https://financial-paper-analyzer-production.up.railway.app/") for path in mock.calls)
+
+
+def test_probe_rejects_retired_railway_origin_before_sending_a_request():
+    mock = FakeOpener()
+    with pytest.raises(ReadOnlyProbeError, match="Unexpected endpoint"):
+        _request(mock, "https://papersignal-api-production.up.railway.app/health")
+    assert mock.calls == []

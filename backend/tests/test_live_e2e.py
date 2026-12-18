@@ -29,7 +29,7 @@ def _required(name: str) -> str:
 
 
 LIVE_SUPABASE_ORIGIN = "https://hwmtayrecsfxernhssro.supabase.co"
-LIVE_API_ORIGIN = "https://papersignal-api-production.up.railway.app"
+LIVE_API_ORIGIN = "https://financial-paper-analyzer-production.up.railway.app"
 LIVE_E2E_ACKNOWLEDGMENT = "RUN_SYNTHETIC_LIVE_E2E"
 
 
@@ -59,6 +59,8 @@ def _assert_server_ready_for_live_e2e(api: httpx.Client) -> None:
             "Live API has not confirmed the server-owned analysis queue release. "
             "Do not create live E2E users or apply the database grants migration."
         )
+    if body.get("status") != "ok" or body.get("service") != "papersignal-api" or body.get("analysis_ready") is not True:
+        raise RuntimeError("Live API or worker is not ready. No QA users or PDFs have been created.")
     if body.get("analysis_mode") != "ai" or body.get("ai_provider") != "gemini":
         raise RuntimeError(
             "Live API is not configured for Gemini-backed AI analysis. "
@@ -343,6 +345,7 @@ def test_live_e2e_target_requires_explicit_acknowledgment():
         ("http://hwmtayrecsfxernhssro.supabase.co", LIVE_API_ORIGIN),
         (LIVE_SUPABASE_ORIGIN + ".example.org", LIVE_API_ORIGIN),
         (LIVE_SUPABASE_ORIGIN, LIVE_API_ORIGIN + "/api"),
+        (LIVE_SUPABASE_ORIGIN, "https://papersignal-api-production.up.railway.app"),
         (LIVE_SUPABASE_ORIGIN, "https://evil.railway.app"),
         ("https://staging.supabase.co", LIVE_API_ORIGIN),
     ],
@@ -369,11 +372,16 @@ def test_live_e2e_health_requires_server_owned_queue_and_gemini():
 
     ready = {
         "status": "ok",
+        "service": "papersignal-api",
+        "analysis_ready": True,
         "queue_write_mode": "service_role",
         "analysis_mode": "ai",
         "ai_provider": "gemini",
     }
     _assert_server_ready_for_live_e2e(FakeClient(ready))
+    for change in ({"analysis_ready": False}, {"service": "wrong-api"}, {"status": "offline"}):
+        with pytest.raises(RuntimeError, match="not ready"):
+            _assert_server_ready_for_live_e2e(FakeClient({**ready, **change}))
     with pytest.raises(RuntimeError, match="has not confirmed"):
         _assert_server_ready_for_live_e2e(FakeClient({"status": "ok"}))
     with pytest.raises(RuntimeError, match="not configured for Gemini"):

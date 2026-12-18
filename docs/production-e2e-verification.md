@@ -1,8 +1,14 @@
 # PaperSignal - Production Integration Verification
 
-# Current Production verification status — 2026-11-22
+## Railway target — 2026-12-18
 
-This document began as a 2026-11-13 verification record. Its initial "Known gaps" and 2026-11-20 notes below are historical snapshots; use this section for current status.
+The read-only release probe and the opt-in two-account test now target `https://financial-paper-analyzer-production.up.railway.app`. Both reject the previous Railway origin. The Supabase project and canonical Vercel domain are unchanged.
+
+Before any separately approved live test, verify the production Vercel `NEXT_PUBLIC_API_URL` and the protected Actions `PAPERSIGNAL_API_URL` both match that exact origin. Run `python scripts/read_only_release_probe.py --require-server-owned` from `backend/` to check the API identity, queue configuration and anonymous access denial. Confirm the worker deployment separately. A successful probe alone cannot establish that a worker can process a real job.
+
+The checks below describe the previous deployment. The new target needs its own live verification.
+
+## Historical production verification — 2026-11-22
 
 - Current GitHub `main` contains the completed documentation closeout; query GitHub for the current HEAD. App runtime remains unchanged from release commit `0c2e5b10`.
 - Canonical Vercel domain: https://financial-paper-analyzer.vercel.app
@@ -20,7 +26,7 @@ This document began as a 2026-11-13 verification record. Its initial "Known gaps
 
 **Run date:** 2026-11-13 (KST)  
 **Target:** `https://financial-paper-analyzer.vercel.app`  
-**API:** `https://papersignal-api-production.up.railway.app`  
+**API at the time (retired)** `https://papersignal-api-production.up.railway.app`
 **Database:** Supabase project `hwmtayrecsfxernhssro` (Seoul)
 
 ## Verified against actual deployed HTTPS endpoints

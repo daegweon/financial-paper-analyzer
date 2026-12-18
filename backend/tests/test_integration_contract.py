@@ -87,6 +87,8 @@ def test_health_reports_server_queue_write_readiness_without_exposing_secrets(mo
 
 
 def test_authenticated_request_queues_background_job(monkeypatch):
+    monkeypatch.setattr(module, "AI_PROVIDER", "extractive")
+    monkeypatch.setattr(module, "WORKER_PROBE_REQUIRED", False)
     user_id = "11111111-1111-4111-8111-111111111111"
     paper_id = "22222222-2222-4222-8222-222222222222"
     job_id = "44444444-4444-4444-8444-444444444444"
@@ -137,7 +139,8 @@ def test_authenticated_request_queues_background_job(monkeypatch):
 
 
 
-def test_queue_requires_server_role_key_and_never_falls_back_to_browser_writes(monkeypatch):
+@pytest.mark.parametrize("has_secret", [False, True])
+def test_queue_requires_valid_configuration_and_never_falls_back_to_browser_writes(monkeypatch, has_secret):
     """Fail closed even when the user's paper is verified and no active job exists."""
     user_id = "11111111-1111-4111-8111-111111111111"
     paper_id = "22222222-2222-4222-8222-222222222222"
@@ -162,14 +165,17 @@ def test_queue_requires_server_role_key_and_never_falls_back_to_browser_writes(m
 
     monkeypatch.setattr(module, "SUPABASE_URL", "https://mock.supabase.test")
     monkeypatch.setattr(module, "SUPABASE_KEY", "publishable_mock")
-    monkeypatch.setattr(module, "SERVICE_ROLE_KEY", "")
+    monkeypatch.setattr(module, "SERVICE_ROLE_KEY", "sb_secret_test" if has_secret else "")
+    monkeypatch.setattr(module, "AI_PROVIDER", "gemini")
+    monkeypatch.setattr(module, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(module, "WORKER_PROBE_REQUIRED", False)
     monkeypatch.setattr(module.httpx, "AsyncClient", FakeClient)
     response = TestClient(module.app).post(
         "/api/analyze/" + paper_id,
         headers={"Authorization": "Bearer valid_test_jwt"},
     )
     assert response.status_code == 503
-    assert "안전한 분석 작업 등록" in response.json()["detail"]
+    assert ("분석 서버 연결" if has_secret else "안전한 분석 작업 등록") in response.json()["detail"]
 
 
 
@@ -181,6 +187,8 @@ def test_queue_requires_server_role_key_and_never_falls_back_to_browser_writes(m
     ],
 )
 def test_analysis_queue_limits_return_user_safe_429(monkeypatch, queue_message, expected_detail):
+    monkeypatch.setattr(module, "AI_PROVIDER", "extractive")
+    monkeypatch.setattr(module, "WORKER_PROBE_REQUIRED", False)
     user_id = "11111111-1111-4111-8111-111111111111"
     paper_id = "22222222-2222-4222-8222-222222222222"
     class FakeClient:
@@ -208,6 +216,8 @@ def test_analysis_queue_limits_return_user_safe_429(monkeypatch, queue_message, 
 
 
 def test_analysis_queue_rpc_returns_existing_job_after_race(monkeypatch):
+    monkeypatch.setattr(module, "AI_PROVIDER", "extractive")
+    monkeypatch.setattr(module, "WORKER_PROBE_REQUIRED", False)
     user_id="11111111-1111-4111-8111-111111111111"
     paper_id="22222222-2222-4222-8222-222222222222"
     job_id="44444444-4444-4444-8444-444444444444"

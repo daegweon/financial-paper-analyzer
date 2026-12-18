@@ -21,9 +21,23 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from app.public_papers import router as public_papers_router
 
-SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
-SUPABASE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
-SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
+SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+
+
+# The internal readiness check is unauthenticated and has a fixed destination.
+# Credentials, job IDs and paper data never accompany this request.
+def _requires_worker_probe() -> bool:
+    """Railway always uses a separate consumer, even if settings are missing."""
+    if os.getenv("RAILWAY_PROJECT_ID") or os.getenv("RAILWAY_ENVIRONMENT_ID"):
+        return True
+    flag = os.getenv("WORKER_PROBE_REQUIRED", "").strip().lower()
+    return flag not in {"", "0", "false", "no"}
+
+
+WORKER_PROBE_REQUIRED = _requires_worker_probe()
+WORKER_PROBE = "http://papersignal-worker.railway.internal:8081/ready"
 GEMINI_BILLING_MODE = os.getenv("GEMINI_BILLING_MODE", "unknown").strip().lower()
 ADMIN_USER_IDS = {value.strip() for value in os.getenv("PAPERSIGNAL_ADMIN_USER_IDS", "").split(",") if value.strip()}
 ADMIN_MONTHLY_AI_BUDGET_USD = os.getenv("PAPERSIGNAL_ADMIN_MONTHLY_AI_BUDGET_USD", "").strip()
@@ -33,10 +47,10 @@ FRONTEND_ORIGINS = [
     if item.strip()
 ]
 AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini").strip().lower()
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.6-flash")
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5.6-terra")
 ANALYSIS_VERSION = "finance-structured-v6.4.2"
 log = logging.getLogger("papersignal")
@@ -2049,6 +2063,26 @@ def active_ai_model(provider: str) -> str:
     return GEMINI_MODEL if provider == "gemini" else OPENAI_MODEL
 
 
+def credential_configured(value: str) -> bool:
+    """Validate presence and reject unresolved deployment references before use."""
+    return bool(value) and value.isascii() and value.isprintable() and " " not in value and "${" not in value
+
+
+def queue_key_configured(secret: str, public: str) -> bool:
+    return credential_configured(secret) and not secret.startswith("sb_publishable_") and secret != public
+
+
+def provider_configured() -> bool:
+    """Only an explicit extractive selection can process jobs without an AI key."""
+    if AI_PROVIDER == "extractive":
+        return True
+    provider = active_ai_provider()
+    if not provider:
+        return False
+    key = GEMINI_API_KEY if provider == "gemini" else OPENAI_API_KEY
+    return credential_configured(key) and bool(active_ai_model(provider).strip())
+
+
 async def _generate_gemini(
     prompt: str,
     *,
@@ -2727,6 +2761,10 @@ async def _persist_ai_usage_event(
         return
     usage = usage or {}
     job_id = context.get("analysis_job_id")
+    # Each claim restarts the provider call index. Keep the original first-claim
+    # key and distinguish a new execution from delivery of the same event twice.
+    claim = context.get("claim_attempt", 1)
+    execution = job_id if claim == 1 else f"{job_id}@{claim}"
     payload = {
         "user_id": context["user_id"],
         "paper_id": context["paper_id"],
@@ -2743,12 +2781,13 @@ async def _persist_ai_usage_event(
         "thought_tokens": usage.get("thoughtsTokenCount"),
         "total_tokens": usage.get("totalTokenCount"),
         "latency_ms": max(0, int(latency_ms)),
-        "idempotency_key": f"{job_id}:{provider}:{model}:{attempt_index}",
+        "idempotency_key": f"{execution}:{provider}:{model}:{attempt_index}",
     }
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=2.0)) as client:
             response = await client.post(
                 SUPABASE_URL + "/rest/v1/ai_usage_events",
+                params={"on_conflict": "idempotency_key"},
                 headers={
                     **supabase_headers(SERVICE_ROLE_KEY),
                     "Content-Type": "application/json",
@@ -2779,20 +2818,48 @@ async def check_response(response: httpx.Response, context: str) -> Any:
     return response.json()
 
 
+async def analysis_ready() -> bool:
+    """Do not advertise analysis or queue new jobs when the consumer is unavailable."""
+    if not (SUPABASE_URL and credential_configured(SUPABASE_KEY) and queue_key_configured(SERVICE_ROLE_KEY, SUPABASE_KEY)):
+        return False
+    if not WORKER_PROBE_REQUIRED:
+        return provider_configured()
+    if AI_PROVIDER not in {"gemini", "openai", "extractive"}:
+        return False
+    # In a split deployment only the worker needs an AI credential.
+    try:
+        async with httpx.AsyncClient(timeout=1.5, follow_redirects=False, trust_env=False) as client:
+            response = await client.get(WORKER_PROBE)
+        if response.status_code != 200:
+            return False
+        payload = response.json()
+        return (
+            isinstance(payload, dict) and payload.get("ready") is True
+            and payload.get("provider") == AI_PROVIDER
+            and payload.get("version") == ANALYSIS_VERSION
+        )
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
 @app.get("/health")
 async def health() -> dict[str, Any]:
-    provider = active_ai_provider()
+    ready = await analysis_ready()
+    provider = AI_PROVIDER if ready and AI_PROVIDER != "extractive" else None
     return {
         "status": "ok",
         "service": "papersignal-api",
-        "analysis_mode": "ai" if provider else "extractive",
+        "analysis_ready": ready,
+        "analysis_mode": ("ai" if provider else "extractive") if ready else "paused",
         "ai_provider": provider or AI_PROVIDER,
         "model": active_ai_model(provider) if provider else None,
         "fallback_model": GEMINI_FALLBACK_MODEL if provider == "gemini" else None,
         "free_tier_data_notice": provider == "gemini",
         "analysis_version": ANALYSIS_VERSION,
         # Deployment-readiness signal: does not expose the key itself.
-        "queue_write_mode": "service_role" if SERVICE_ROLE_KEY else "unavailable",
+        "queue_write_mode": (
+            "service_role" if queue_key_configured(SERVICE_ROLE_KEY, SUPABASE_KEY) else "unavailable"
+        ),
     }
 
 
@@ -3014,10 +3081,15 @@ async def _process_analysis_job(
     job_id: str,
     user_id: str,
     token: str,
+    *,
+    claim_attempt: int = 1,
 ) -> None:
     """Resume from durable checkpoints and make result persistence idempotent."""
     headers = supabase_headers(token)
-    usage_context_token = _AI_USAGE_CONTEXT.set({"user_id": user_id, "paper_id": paper_id, "analysis_job_id": job_id, "attempt_index": 0})
+    usage_context_token = _AI_USAGE_CONTEXT.set({
+        "user_id": user_id, "paper_id": paper_id, "analysis_job_id": job_id,
+        "claim_attempt": claim_attempt, "attempt_index": 0,
+    })
     job_started_at = time.monotonic()
     try:
         async with httpx.AsyncClient(timeout=60) as client:
@@ -3275,6 +3347,11 @@ async def analyze_paper(
             raise HTTPException(
                 status_code=503,
                 detail="안전한 분석 작업 등록이 아직 준비되지 않았습니다.",
+            )
+        if not await analysis_ready():
+            raise HTTPException(
+                status_code=503,
+                detail="분석 서버 연결을 확인하고 있습니다. 잠시 후 다시 시도해 주세요.",
             )
         # The database RPC serializes per-user requests and enforces quotas atomically.
         create_response = await client.post(
