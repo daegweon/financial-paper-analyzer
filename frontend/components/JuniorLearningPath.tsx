@@ -4,21 +4,26 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { buildStudyQuiz, buildStudySteps, emptyStudyProgress, gradeStudyQuiz, parseStudyProgress, prepareStudyRetry, serializeStudyProgress, studyStorageKey } from "../lib/junior-learning";
 import type { StudyProgress, StudySource, StudyStepId } from "../lib/junior-learning";
 import type { JuniorRole } from "../lib/junior-workflow";
+import { Button } from "./ui";
 import styles from "./JuniorLearningPath.module.css";
 
 type Props = {
   role: JuniorRole;
   userId: string;
   paperId: string;
+  analysisCreatedAt?: string;
+  hasSource: boolean;
   result: StudySource;
   sourcePdfReady: boolean;
   onOpenSourcePage?: (page: number) => void;
 };
 
-export function JuniorLearningPath({ role, userId, paperId, result, sourcePdfReady, onOpenSourcePage }: Props) {
+export function JuniorLearningPath({ role, userId, paperId, analysisCreatedAt, hasSource, result, sourcePdfReady, onOpenSourcePage }: Props) {
   const steps = useMemo(() => buildStudySteps(result, role), [result, role]);
   const quiz = useMemo(() => buildStudyQuiz(result, role), [result, role]);
-  const key = studyStorageKey(userId, paperId, role);
+  const key = studyStorageKey(userId, paperId, role, analysisCreatedAt, hasSource);
+  const oldKey = studyStorageKey(userId, paperId, role);
+  const [legacy, setLegacy] = useState<StudyProgress | null>(null);
   const [progress, setProgress] = useState<StudyProgress>(() => emptyStudyProgress());
   const [loaded, setLoaded] = useState(false);
   const [storageAvailable, setStorageAvailable] = useState(true);
@@ -40,14 +45,19 @@ export function JuniorLearningPath({ role, userId, paperId, result, sourcePdfRea
 
   useEffect(() => {
     try {
-      setProgress(key ? parseStudyProgress(window.localStorage.getItem(key)) : emptyStudyProgress());
+      const stored = key ? window.localStorage.getItem(key) : null;
+      setProgress(parseStudyProgress(stored));
+      if (stored === null && key && oldKey && key !== oldKey) {
+        const old = parseStudyProgress(window.localStorage.getItem(oldKey));
+        if (old.completed.length || old.bestScore !== null) setLegacy(old);
+      }
       setStorageAvailable(Boolean(key));
     } catch {
       setProgress(emptyStudyProgress());
       setStorageAvailable(false);
     }
     setLoaded(true);
-  }, [key]);
+  }, [key, oldKey]);
 
   function save(next: StudyProgress) {
     setProgress(next);
@@ -93,6 +103,7 @@ export function JuniorLearningPath({ role, userId, paperId, result, sourcePdfRea
 
   function reset() {
     setProgress(emptyStudyProgress());
+    setLegacy(null);
     setAnswers({});
     setGraded(false);
     setRetryIds([]);
@@ -113,6 +124,16 @@ export function JuniorLearningPath({ role, userId, paperId, result, sourcePdfRea
       <span className={styles.progressNumber}>{loaded ? progress.completed.length : "–"} / {steps.length} 단계</span>
     </header>
     <progress className={styles.progress} value={progress.completed.length} max={steps.length} aria-label="직무별 학습 경로 진행률" />
+    {legacy && <aside className={styles.legacy}>
+      <div>
+        <b>이전 학습 기록 · 분석 시점 미확인</b>
+        <p>완료 {legacy.completed.length}단계{legacy.bestScore !== null && " · 최고 " + legacy.bestScore + "점"}. 이전 점수는 이번 분석에 합산하지 않습니다.</p>
+      </div>
+      {legacy.completed.length > 0 && <Button variant="outline" onClick={() => {
+        save({ ...progress, completed: [...new Set([...progress.completed, ...legacy.completed])] });
+        setLegacy(null);
+      }}>완료 단계 가져오기</Button>}
+    </aside>}
     <div className={styles.steps}>
       {steps.map((step) => <article key={step.id} className={styles.step}>
         <label className={styles.stepHeading}>
@@ -125,10 +146,10 @@ export function JuniorLearningPath({ role, userId, paperId, result, sourcePdfRea
           <p>{step.extracted}</p>
         </div>}
         {step.sourcePage !== null && <div className={styles.source}>
-          <button type="button" disabled={!sourcePdfReady || !onOpenSourcePage}
+          <Button variant="outline" disabled={!sourcePdfReady || !onOpenSourcePage}
             onClick={() => { if (step.sourcePage !== null) onOpenSourcePage?.(step.sourcePage); }}>
             원문 {step.sourcePage}쪽 {sourcePdfReady && onOpenSourcePage ? "열기" : "· PDF 연결 대기"}
-          </button>
+          </Button>
         </div>}
         {step.evidenceNeeded && step.sourcePage === null && <p className={styles.missing}>
           연결된 인용이 없습니다. PDF를 직접 확인하세요.
@@ -136,7 +157,7 @@ export function JuniorLearningPath({ role, userId, paperId, result, sourcePdfRea
       </article>)}
     </div>
     <p className={styles.note} role="status">
-      {storageAvailable ? "완료 단계와 최고 점수는 이 브라우저에만 저장됩니다." : "현재 브라우저에서는 학습 기록을 저장할 수 없습니다."}
+      {storageAvailable ? "직무별 완료 단계와 최고 점수는 이 브라우저에만 저장됩니다." : "현재 브라우저에서는 학습 기록을 저장할 수 없습니다."}
     </p>
 
     <div id="study-quiz" className={styles.quiz} aria-labelledby="study-quiz-heading">
@@ -163,7 +184,7 @@ export function JuniorLearningPath({ role, userId, paperId, result, sourcePdfRea
         </fieldset>)}
       </div>
       {!graded && <div className={styles.actions}>
-        <button type="button" className={styles.submit} disabled={!score.complete || !loaded} onClick={submitQuiz}>채점하고 해설 보기</button>
+        <Button disabled={!score.complete || !loaded} onClick={submitQuiz}>채점하고 해설 보기</Button>
         <span aria-live="polite">{visibleScore.answered} / {visibleScore.total}문항 선택</span>
       </div>}
       {graded && <div className={styles.result} ref={resultBox} tabIndex={-1}>
@@ -172,9 +193,9 @@ export function JuniorLearningPath({ role, userId, paperId, result, sourcePdfRea
           <span>최고 기록 {Math.max(progress.bestScore ?? 0, score.correct)} / {score.total}점</span>
         </div>
         <div className={styles.actions}>
-          {score.correct < score.total && <button type="button" className={styles.submit} onClick={() => retry(true)}>틀린 문제만 다시 풀기</button>}
-          <button type="button" className={styles.reset} onClick={() => retry(false)}>전체 다시 풀기</button>
-          <button type="button" className={styles.reset} onClick={focusQuiz}>해설 처음부터 보기</button>
+          {score.correct < score.total && <Button onClick={() => retry(true)}>틀린 문제만 다시 풀기</Button>}
+          <Button variant="outline" onClick={() => retry(false)}>전체 다시 풀기</Button>
+          <Button variant="outline" onClick={focusQuiz}>해설 처음부터 보기</Button>
         </div>
       </div>}
       {!graded && progress.bestScore !== null && <p className={styles.previous}>이전 최고 기록 {progress.bestScore} / {quiz.length}점</p>}
@@ -182,9 +203,9 @@ export function JuniorLearningPath({ role, userId, paperId, result, sourcePdfRea
     <div className={styles.footer}>
       {confirmReset ? <>
         <span role="status">이 논문과 직무의 완료 단계와 최고 점수를 지울까요?</span>
-        <button className={styles.reset} type="button" onClick={() => setConfirmReset(false)}>취소</button>
-        <button className={styles.reset} type="button" onClick={reset}>기록 지우기</button>
-      </> : <button className={styles.reset} type="button" onClick={() => setConfirmReset(true)} disabled={!loaded}>이 직무의 학습 기록 초기화</button>}
+        <Button variant="ghost" onClick={() => setConfirmReset(false)}>취소</Button>
+        <Button variant="ghost" onClick={reset}>기록 지우기</Button>
+      </> : <Button variant="ghost" onClick={() => setConfirmReset(true)} disabled={!loaded}>이 직무의 학습 기록 초기화</Button>}
       {notice && <p role="status">{notice}</p>}
     </div>
   </section>;

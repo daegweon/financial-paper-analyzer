@@ -23,7 +23,8 @@ export const test = base.extend({
       return route.abort("blockedbyclient");
     });
     await page.route(API + "/health", route =>
-      route.fulfill({ json: { status: "ok", analysis_mode: "ai", ai_provider: "gemini" } }));
+      route.fulfill({ json: { status: "ok", service: "papersignal-api", analysis_mode: "ai", ai_provider: "gemini",
+        analysis_ready: true, queue_write_mode: "service_role" } }));
     await page.route(API + "/api/admin/access", route => route.fulfill({ json: { is_admin: false } }));
     await page.route(API + "/api/public-papers/recommendations", route => route.fulfill({ json: { results: [] } }));
     await use(page);

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   analysisConnectionError,
   AnalysisWatchStopped,
+  engineModeFromHealth,
   findActiveAnalysisJob,
   startAnalysisJob,
   waitForAnalysisJob,
@@ -11,6 +12,26 @@ import {
 const response = (payload, status = 200, headers = {}) =>
   new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json", ...headers } });
 const noDelay = async () => {};
+
+test("health must identify the PaperSignal API before enabling authenticated requests", () => {
+  for (const payload of [null, [], {}, { status: "ok" }, { status: "ok", service: "other" },
+    { status: "unavailable", service: "papersignal-api" }]) {
+    assert.equal(engineModeFromHealth(payload), "offline");
+  }
+});
+
+test("healthy discovery does not imply new jobs can be enqueued", () => {
+  const health = { status: "ok", service: "papersignal-api", analysis_mode: "ai", ai_provider: "gemini" };
+  assert.equal(engineModeFromHealth({ ...health, analysis_ready: false, queue_write_mode: "service_role" }), "paused");
+  assert.equal(engineModeFromHealth({ ...health, analysis_ready: "false" }), "paused");
+  assert.equal(engineModeFromHealth({ ...health, queue_write_mode: "unavailable" }), "paused");
+  assert.equal(engineModeFromHealth({ ...health, analysis_ready: true, queue_write_mode: "unavailable" }), "paused");
+  assert.equal(engineModeFromHealth({ ...health, analysis_ready: true }), "gemini");
+  assert.equal(engineModeFromHealth(health), "gemini");
+  assert.equal(engineModeFromHealth({ ...health, ai_provider: "openai" }), "openai");
+  assert.equal(engineModeFromHealth({ ...health, analysis_mode: "extractive" }), "extractive");
+  assert.equal(engineModeFromHealth({ ...health, analysis_mode: "unknown" }), "paused");
+});
 
 test("starts exactly one durable job without resubmitting the POST", async () => {
   let calls = 0;
@@ -69,7 +90,7 @@ test("polls through a network interruption and reports completion", async () => 
   assert.equal(result.status, "completed");
   assert.equal(calls, 3);
   assert.ok(states.some((value) => value.includes("끊겼습니다")));
-  assert.ok(states.some((value) => value.includes("Gemini AI")));
+  assert.ok(states.some((value) => value.includes("AI가 금융논문")));
 });
 
 test("retries 429 and 503 with bounded Retry-After, without resubmitting", async () => {

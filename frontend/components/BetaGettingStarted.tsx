@@ -4,9 +4,9 @@ import { useEffect, useState } from "react";
 import { betaGuideStorageKey } from "../lib/beta-ux";
 import styles from "./BetaGettingStarted.module.css";
 
-type Props = { offline: boolean; userId: string; paperCount: number; readyCount: number; busy: boolean; onChoosePdf: () => void };
+type Props = { offline: boolean; canAnalyze: boolean; userId: string; paperCount: number; readyCount: number; busy: boolean; onChoosePdf: () => void };
 
-export function BetaGettingStarted({ offline, userId, paperCount, readyCount, busy, onChoosePdf }: Props) {
+export function BetaGettingStarted({ offline, canAnalyze, userId, paperCount, readyCount, busy, onChoosePdf }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [ready, setReady] = useState(false);
   const key = betaGuideStorageKey(userId);
@@ -35,7 +35,7 @@ export function BetaGettingStarted({ offline, userId, paperCount, readyCount, bu
     <div id="papersignal-start-steps" hidden={!ready || !expanded}>
       <ol className={styles.steps}>
         <li><b>논문 추가하기</b><p>30MB 이하의 PDF를 올리거나 공개 논문을 검색해 보세요. {!offline && "공개 PDF 주소로도 가져올 수 있습니다."}</p></li>
-        <li><b>원문과 대조하기</b><p>{offline ? "본문 검색에서 원하는 표현을 찾아 해당 쪽을 여세요. 저장된 분석 " : "논문을 열고 분석을 시작하세요. "}결과 옆의 <strong>ⓘ</strong>를 누르면 인용문을 읽고 해당 PDF 페이지로 이동할 수 있습니다.</p></li>
+        <li><b>원문과 대조하기</b><p>{canAnalyze ? "논문을 열고 분석을 시작하세요. " : "본문 검색에서 원하는 표현을 찾아 해당 쪽을 여세요. 저장된 분석 "}결과 옆의 <strong>ⓘ</strong>를 누르면 인용문을 읽고 해당 PDF 페이지로 이동할 수 있습니다.</p></li>
         <li><b>실무에 적용하기</b><p>표와 그래프에서 수치의 의미를 확인하세요. 내 직무에 맞는 학습 경로를 따라 읽고 문제를 풀어 보세요.</p></li>
       </ol>
       <div className={styles.actions}>

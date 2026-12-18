@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { db } from "../../../lib/supabase";
+import { checkApiHealth } from "../../../lib/analysis-job";
 import { money, costLabel, budgetUsage, budgetStatusLabel } from "../../../lib/admin-usage";
 import styles from "./page.module.css";
 
@@ -144,7 +145,11 @@ function Dashboard({ owner }: { owner: string }) {
     async function load() {
       let failure = "관리자 사용량 정보를 불러오지 못했습니다. 새로고침해 주세요.";
       try {
-        if (!api) throw new Error();
+        if (!api || await checkApiHealth(api, signal) === "offline") {
+          failure = "분석 서버에 연결할 수 없습니다. 잠시 후 새로고침해 주세요.";
+          throw new Error();
+        }
+        if (signal.aborted) return;
         const { data, error } = await db().auth.getSession();
         if (signal.aborted) return;
         if (error || !data.session || data.session.user.id !== owner) {
@@ -156,6 +161,7 @@ function Dashboard({ owner }: { owner: string }) {
         });
         if (response.status === 403) failure = forbiddenMessage;
         if (response.status === 401) failure = sessionMessage;
+        if (response.status === 503) failure = "사용량과 비용 조회를 일시적으로 이용할 수 없습니다. 잠시 후 새로고침해 주세요.";
         if (!response.ok) throw new Error();
         const payload = await response.json() as Summary;
         if (signal.aborted) return;

@@ -1,0 +1,86 @@
+.screen {
+  --auth-gutter: clamp(18px, 5.5vw, 32px);
+  display: grid;
+  grid-template-columns: 54% 46%;
+  min-height: 100dvh;
+  background: var(--ps-paper);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.login {
+  display: grid;
+  place-items: center;
+  padding: 40px clamp(32px, 5vw, 92px);
+}
+.form { width: min(100%, 384px); min-width: 0; }
+.form h2 {
+  margin: 0;
+  font-size: clamp(24px, 2.2vw, 32px);
+  font-weight: 750;
+  letter-spacing: -.04em;
+}
+.help { margin: 8px 0 30px; font-size: 15px; color: var(--ps-muted); letter-spacing: -.02em; }
+.form .action {
+  width: 100%;
+  gap: 10px;
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.separator {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 21px 0 17px;
+  color: var(--ps-muted);
+  font-size: 13px;
+}
+.separator::before, .separator::after { content: ""; height: 1px; flex: 1; background: var(--ps-line); }
+.form form { display: grid; gap: 18px; }
+.field { display: grid; gap: 7px; }
+.field label { font-weight: 650; }
+.field input { width: 100%; min-height: 48px; font-size: 16px; }
+.password { position: relative; }
+.password input { padding-inline-end: 50px; }
+.password button {
+  position: absolute;
+  inset-inline-end: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-height: 44px;
+  width: 44px;
+  color: var(--ps-muted);
+  outline-offset: -3px;
+}
+.form button[type="submit"] { margin-top: 4px; }
+.notice:empty { margin: 0; }
+.notice:not(:empty) {
+  margin: 16px 0;
+  padding: 12px 15px;
+  background: var(--ps-bg);
+  border-inline-start: 3px solid var(--ps-muted);
+  border-radius: 10px;
+  color: var(--ps-ink);
+}
+.switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  margin-top: 14px;
+  color: var(--ps-muted);
+}
+.switch button { min-height: 44px; padding-inline: 8px; color: var(--ps-accent); font-size: 14px; font-weight: 700; }
+.switch button:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 820px) {
+  .screen { display: flex; flex-direction: column; padding-bottom: 32px; }
+  .login { display: block; padding: 24px var(--auth-gutter); }
+  .form { width: min(100%, 410px); margin-inline: auto; }
+  .form h2 { margin: 0 0 16px; font-size: 21px; }
+  .help { display: none; }
+  .separator { margin: 14px 0; }
+  .form form { gap: 14px; }
+  .field { gap: 5px; }
+  .switch { margin-top: 8px; }
+}

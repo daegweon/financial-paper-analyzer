@@ -17,6 +17,45 @@ export type ActiveAnalysisJob = {
   created_at: string;
 };
 
+export type EngineMode = "gemini" | "openai" | "extractive" | "paused" | "offline" | "unknown";
+
+/** Discovery and status reads can work even when new jobs cannot be accepted. */
+export function engineModeFromHealth(payload: unknown): EngineMode {
+  if (!payload || typeof payload !== "object") return "offline";
+  const health = payload as Record<string, unknown>;
+  if (health.status !== "ok" || health.service !== "papersignal-api") return "offline";
+  // Older APIs report only the queue mode or the analysis provider.
+  if (health.analysis_ready !== undefined && health.analysis_ready !== true) return "paused";
+  if (health.queue_write_mode === "unavailable") return "paused";
+  if (health.analysis_mode === "extractive") return "extractive";
+  if (health.analysis_mode === "ai" && (health.ai_provider === "gemini" || health.ai_provider === "openai")) {
+    return health.ai_provider;
+  }
+  return "paused";
+}
+
+export async function checkApiHealth(api: string | undefined, signal: AbortSignal): Promise<EngineMode> {
+  if (!api || signal.aborted) return "offline";
+  // Support older mobile browsers without AbortSignal.any.
+  const request = new AbortController();
+  const cancel = () => request.abort();
+  const timeout = setTimeout(cancel, 12000);
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    const response = await fetch(api.replace(/\/$/, "") + "/health", {
+      signal: request.signal,
+      cache: "no-store",
+      redirect: "error",
+    });
+    return response.ok ? engineModeFromHealth(await response.json()) : "offline";
+  } catch {
+    return "offline";
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 export function findActiveAnalysisJob(rows: unknown): ActiveAnalysisJob | null {
   if (!Array.isArray(rows)) return null;
   const jobs = rows.filter((row): row is ActiveAnalysisJob =>
@@ -48,10 +87,11 @@ const DEFAULT_MAX_CONSECUTIVE_ERRORS = 8;
 
 export const analysisStageLabels: Record<string, string> = {
   queued: "분석 대기열에 등록했습니다...",
-  claimed: "분석 Worker가 작업을 시작했습니다...",
+  claimed: "분석 서버가 작업을 시작했습니다...",
   pdf_download: "PDF 다운로드 및 텍스트 추출 중...",
   pdf_extracted: "PDF 원문 추출 완료. 분석을 준비하고 있습니다...",
-  gemini_analysis: "Gemini AI가 금융논문을 분석하고 있습니다...",
+  gemini_analysis: "AI가 금융논문을 분석하고 있습니다...",
+  ai_analysis: "AI가 금융논문을 분석하고 있습니다...",
   completed: "분석 완료. 결과를 불러오고 있습니다...",
   failed: "분석 실패",
 };

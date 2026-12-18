@@ -98,7 +98,7 @@ export function PdfTextSearch({ url, onOpen, onPageCount }: Props) {
       {progress && <button type="button" onClick={() => active.current?.abort()}>중지</button>}
       {index && <button type="button" onClick={() => { setIndex(null); setQuery(""); setSection(null); setLimit(5); }}>탐색 종료</button>}
     </div>
-    <p>기기에서 직접 원문을 검색합니다. 텍스트는 탐색을 닫으면 사라집니다.</p>
+    {(progress || index) && <p>이 기기에서만 검색하며 탐색을 닫으면 추출한 텍스트가 사라집니다.</p>}
     {progress && <p role="status">{progress}</p>}
     {error && <p role="alert">{error}</p>}
     {index && <>

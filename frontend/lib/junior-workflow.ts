@@ -184,11 +184,29 @@ export type JuniorBriefSource = JuniorGuideResult & {
   bibliographic?: { doi?: string };
 };
 
-export function composeJuniorBrief(result: JuniorBriefSource, title: string, role: JuniorRole = "wealth") {
+export const BRIEF_NOTE_LIMIT = 240;
+export const BRIEF_NOTE_FIELDS = ["논문에서 확인한 사실", "적용 전 확인할 조건", "남은 질문"] as const;
+export type BriefNotes = Partial<Record<typeof BRIEF_NOTE_FIELDS[number], string>>;
+
+/** A single selection feeds both the visible preflight and the actual file. */
+export function juniorBriefContent(
+  result: JuniorBriefSource, title: string, role: JuniorRole = "wealth", includedNotes?: BriefNotes,
+) {
   const guide = juniorGuideSummary(result);
   const questions = juniorRoleGuide(role);
   const roleLabel = roleOptions.find((item) => item.key === role)?.label ?? "자산관리·WM";
   const selected = guide.findings.slice(0, 2);
+  const omitted = guide.reviewNeededFindingCount;
+  const pageWarning = guide.outOfRangeCount > 0
+    ? "PDF가 " + result.page_count + "쪽까지여서 범위를 벗어난 인용 " + guide.outOfRangeCount + "건을 제외했습니다."
+    : result.page_count === 0 && omitted
+      ? "PDF 쪽수를 확인한 뒤 브리핑을 다시 확인하세요."
+      : "";
+  const reason = [pageWarning, ...guide.reviewReasons].filter(Boolean).join(" ");
+  const noteLines = BRIEF_NOTE_FIELDS.flatMap(label => {
+    const value = cleanLine(includedNotes?.[label]).slice(0, BRIEF_NOTE_LIMIT);
+    return value ? [label + " · " + value] : [];
+  });
   const methodology = [
     guide.method.design ? "연구 설계: " + cleanLine(guide.method.design) : null,
     guide.method.sample ? "표본: " + cleanLine(guide.method.sample) : null,
@@ -213,12 +231,17 @@ export function composeJuniorBrief(result: JuniorBriefSource, title: string, rol
     ...(selected.length
       ? selected.flatMap((finding, i) => [
           (i + 1) + ". " + cleanLine(finding.claim),
+          ...([finding.reference, finding.column].filter(Boolean).length
+            ? ["   " + [finding.reference, finding.column].map(cleanLine).filter(Boolean).join(" · ")]
+            : []),
           "   출처 PDF p." + finding.page + " 원문 인용: “" + finding.quote + "”",
+          ...(finding.legend ? ["   표 주석 PDF p." + finding.legend.page + " “" + finding.legend.quote + "”"] : []),
         ])
       : ["표시할 근거 대조 통과 결과 없음. 수치를 추정하지 않음."]),
-    ...(guide.reviewNeededFindingCount > 0
-      ? ["추가 " + guide.reviewNeededFindingCount + "건은 검토가 필요하여 위 결과에서 제외."]
+    ...(omitted > 0
+      ? ["추가 " + omitted + "건은 검토가 필요하여 위 결과에서 제외."]
       : []),
+    ...(reason ? [reason] : []),
     "",
     "[4] 원문에서 추출한 연구 한계",
     ...(guide.limitations.length ? guide.limitations.map((v) => "- " + cleanLine(v)) : ["원문 근거가 있는 한계 정보 미확인"]),
@@ -226,13 +249,18 @@ export function composeJuniorBrief(result: JuniorBriefSource, title: string, rol
     "[5] " + roleLabel + " 업무 검토 질문 · 일반 교육 가이드(논문 주장 아님)",
     ...questions.questions.map((q) => "- " + q),
     "",
+    ...(noteLines.length ? ["[직접 쓴 메모 · " + roleLabel + "]", ...noteLines, ""] : []),
     "[전달 전 확인]",
     ...(guide.sampleCheck ? ["표본 점검 · " + guide.sampleCheck] : []),
     "논문 원문 페이지·통계적 유의성·표본 조건을 다시 대조하세요.",
     "과거 연구 결과는 미래 수익·투자 성과를 보장하지 않습니다.",
     "이 초안은 투자 권유·상품 적합성 또는 준법 심사 결과가 아닙니다.",
   ];
-  return sections.join("\n");
+  return { selected, omitted, reason, text: sections.join("\n") };
+}
+
+export function composeJuniorBrief(result: JuniorBriefSource, title: string, role: JuniorRole = "wealth") {
+  return juniorBriefContent(result, title, role).text;
 }
 
 /** File names are local export labels only, never untrusted storage paths. */

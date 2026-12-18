@@ -83,7 +83,7 @@
   color: var(--blue);
 }
 .summary { min-height: 44px; }
-.shelf .empty { background: #f6f8fc; text-align: center; border-radius: 12px; padding: 24px 14px; }
+.shelf .empty { background: var(--ps-bg); text-align: center; border-radius: 12px; padding: 24px 14px; }
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, max(325px, 45%)), 1fr));

@@ -447,6 +447,102 @@ test("analysis service outage leaves the local reading list, PDF access and save
   await expect(page.getByRole("searchbox", { name: "공개 학술 논문 검색 (OpenAlex)" })).toBeVisible();
 });
 
+test("a paused queue preserves discovery, report access and original reading, then recovers without submitting", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await seedLibrary(page);
+  await page.route(SUPABASE_URL + "/rest/v1/papers**", route =>
+    route.fulfill({ json: [library[0], { ...library[1], status: "uploaded" }] }));
+  await page.route(SUPABASE_URL + "/rest/v1/analyses**", route =>
+    new URL(route.request().url()).searchParams.get("paper_id") === "eq." + secondId
+      ? route.fulfill({ json: [] }) : route.fallback());
+  let ready = false;
+  await page.route(API + "/health", route => route.fulfill({ json: {
+    status: "ok", service: "papersignal-api", analysis_mode: "ai", ai_provider: "gemini",
+    analysis_ready: ready, queue_write_mode: "service_role",
+  } }));
+  await page.route(API + "/api/public-papers/recommendations", route => route.fulfill({ json: { results: [publicPaper] } }));
+  await page.goto("/");
+  await expect(page.getByText("새 분석 요청을 잠시 받지 않습니다")).toBeVisible();
+  await expect(page.getByText("Gemini AI 분석 활성화", { exact: false })).toHaveCount(0);
+  await expect(page.getByText(publicPaper.title)).toBeVisible();
+  await expect(page.locator("#public-pdf-url")).toBeEnabled();
+  await expect(page.getByRole("region", { name: "PaperSignal 베타 시작 안내" })).not.toContainText("분석을 시작하세요.");
+  await expectNoPageOverflow(page);
+  await page.locator('[data-paper-id="' + PAPER_ID + '"]').click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("#analysis-summary")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "다시 분석하기" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "논문 상세 화면 닫기" }).click();
+  await page.locator('[data-paper-id="' + secondId + '"]').click();
+  await expect(dialog.getByRole("button", { name: "원문 읽기 시작" })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: /분석 시작/ })).toHaveCount(0);
+  await expectNoPageOverflow(page);
+  ready = true;
+  await dialog.getByRole("button", { name: "연결 다시 확인" }).click();
+  await expect(dialog.getByRole("button", { name: /분석 시작/ })).toBeEnabled();
+});
+
+test("legacy unavailable queue still lets the owner check an existing job", async ({ page }) => {
+  await seedLibrary(page);
+  await page.route(API + "/health", route => route.fulfill({ json: {
+    status: "ok", service: "papersignal-api", analysis_mode: "extractive", queue_write_mode: "unavailable",
+  } }));
+  const job = { id: "job-1", paper_id: PAPER_ID, stage: "queued", status: "queued", created_at: new Date().toISOString() };
+  await page.route(SUPABASE_URL + "/rest/v1/analysis_jobs**", route => route.fulfill({ json: [job] }));
+  let checks = 0;
+  await page.route(API + "/api/analyze/" + PAPER_ID + "/status**", route => {
+    checks++;
+    return route.fulfill({ json: { status: "completed" } });
+  });
+  await page.goto("/");
+  await expect(page.locator(".workspace-engine")).toContainText("새 분석 일시 중단");
+  await page.locator('[data-paper-id="' + PAPER_ID + '"]').click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /진행 중인 분석 이어 확인/ }).click();
+  await expect(dialog).toContainText("분석 작업이 끝났습니다.");
+  expect(checks).toBe(1);
+});
+
+test("OpenAlex errors reveal local readings without replacing URL import or hiding previous search results", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await seedAuthenticatedSession(page);
+  await page.route(API + "/api/public-papers/recommendations", route => route.fulfill({ status: 502, json: {} }));
+  let attempts = 0;
+  await page.route(API + "/api/public-papers/search**", route => ++attempts === 1
+    ? route.fulfill({ json: { query: "ETF", page: 1, total: 1, results: [publicPaper] } })
+    : route.fulfill({ status: 429, json: { detail: "잠시 후 다시 시도해 주세요." } }));
+  await page.goto("/");
+  const shelf = page.getByRole("region", { name: "주제별 추천 논문" });
+  await expect(shelf).toBeVisible();
+  await expect(page.locator("#public-pdf-url")).toBeEnabled();
+  const search = page.locator("#public-paper-search-query");
+  await search.fill("ETF");
+  await search.press("Enter");
+  await expect(page.getByText(publicPaper.title)).toBeVisible();
+  await expect(shelf).toHaveCount(0);
+  await search.fill("risk");
+  await search.press("Enter");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("잠시 후 다시 시도해 주세요.");
+  await expect(page.getByText(publicPaper.title)).toBeVisible();
+  await shelf.getByRole("searchbox").fill("ESG");
+  await expect(shelf.getByRole("listitem")).toHaveCount(1);
+  await expectNoPageOverflow(page);
+});
+
+test("a different service returning 200 receives no authenticated requests from the library or dashboard", async ({ page }) => {
+  await seedAuthenticatedSession(page);
+  await page.route(API + "/health", route => route.fulfill({ json: { status: "ok", service: "another-service" } }));
+  const authenticated: string[] = [];
+  page.on("request", request => {
+    if (request.url().startsWith(API) && request.headers().authorization) authenticated.push(request.url());
+  });
+  await page.goto("/");
+  await expect(page.getByRole("region", { name: "주제별 추천 논문" })).toBeVisible();
+  await page.goto("/admin/ai-usage");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("분석 서버에 연결할 수 없습니다.");
+  expect(authenticated).toEqual([]);
+});
+
 test("only the chosen public paper shows progress during an import", async ({ page }) => {
   await seedAuthenticatedSession(page);
   const gate = Promise.withResolvers<void>();

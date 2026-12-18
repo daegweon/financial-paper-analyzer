@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { X } from "lucide-react";
 import styles from "./EvidencePopover.module.css";
+
+export const EvidencePageCount = createContext<number | undefined>(undefined);
 
 export type EvidenceCitation = { page: number; quote: string; contexts?: string[] };
 
@@ -20,12 +22,15 @@ function hasPage(item: EvidenceCitation) {
 }
 
 export function EvidencePopover({
-  items,
+  items: rawItems,
   sourcePdfUrl,
   onOpenSourcePage,
   label = "원문 근거",
   children,
 }: Props) {
+  const limit = useContext(EvidencePageCount);
+  const items = limit == null ? rawItems : rawItems?.filter(item =>
+    item && hasPage(item) && item.page <= limit && typeof item.quote === "string" && item.quote.trim());
   const rootRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLSpanElement>(null);

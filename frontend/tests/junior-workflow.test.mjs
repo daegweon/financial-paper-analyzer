@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { explainPaperMethods, juniorRoleGuide, roleOptions, composeJuniorBrief, juniorBriefFilename } from "../lib/junior-workflow.ts";
+import { BRIEF_NOTE_FIELDS, BRIEF_NOTE_LIMIT, juniorBriefContent, explainPaperMethods, juniorRoleGuide, roleOptions, composeJuniorBrief, juniorBriefFilename } from "../lib/junior-workflow.ts";
 
 const sourceFinding = (claim, page, quote, status = "screen_passed") => ({
   claim,
@@ -142,4 +142,72 @@ test("local export filenames reject path and control characters", () => {
   assert.doesNotMatch(filename, /[\/\\:*?"<>|\u0000-\u001F\u007F]/);
   assert.ok(filename.length < 100);
   assert.equal(juniorBriefFilename("...."), "paper-papersignal-junior-brief.txt");
+});
+
+test("the first eligible row keeps its own table, column and legend even for duplicate claims", () => {
+  const excluded = {
+    ...sourceFinding("Repeated claim", 18, "Outside this PDF"),
+    table_reference: "Table 99", model_or_column: "Model 99",
+    significance_legend_evidence: [{ page: 1, quote: "Wrong legend" }],
+  };
+  const eligible = {
+    ...sourceFinding("Repeated claim", 2, "A\nvalue"),
+    table_reference: "Table 1", model_or_column: "Model 1",
+    significance_legend_evidence: [{ page: 18, quote: "Invalid note" }, { page: 1, quote: "Legend\ntext" }],
+  };
+  const paper = { page_count: 2, findings: [excluded, eligible] };
+  const { selected, text, omitted, reason } = juniorBriefContent(paper, "Title");
+  assert.equal(omitted, 1);
+  assert.match(reason, /PDF가 2쪽까지/);
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].reference, "Table 1");
+  assert.equal(selected[0].column, "Model 1");
+  assert.deepEqual(selected[0].legend, { page: 1, quote: "Legend\ntext" });
+  assert.ok(text.includes("Table 1 · Model 1"));
+  assert.ok(text.includes("출처 PDF p.2 원문 인용: “A\nvalue”"));
+  assert.ok(text.includes("표 주석 PDF p.1 “Legend\ntext”"));
+  assert.doesNotMatch(text, /Table 99|Model 99|Wrong legend|Invalid note|Outside this PDF|PDF p\.18/);
+  assert.equal(text, composeJuniorBrief(paper, "Title"));
+});
+
+test("a missing page count, an invalid legend and a placeholder column cannot create export citations", () => {
+  const finding = {
+    ...sourceFinding("Available", 2, "Valid quote"), table_reference: "N/A", model_or_column: "미확인",
+    significance_legend_evidence: [{ page: 3, quote: "Unavailable" }],
+  };
+  const zero = juniorBriefContent({ page_count: 0, findings: [finding] }, "Title");
+  assert.equal(zero.selected.length, 0);
+  assert.match(zero.text, /쪽수를 확인/);
+  assert.doesNotMatch(zero.text, /Available|Valid quote|Unavailable|PDF p\./);
+  const limited = juniorBriefContent({ page_count: 2, findings: [finding] }, "Title");
+  assert.equal(limited.selected[0].legend, null);
+  assert.equal(limited.selected[0].column, "");
+  assert.match(limited.text, /PDF p\.2/);
+  assert.doesNotMatch(limited.text, /표 주석 PDF|N\/A|Unavailable/);
+});
+
+test("review explanations are shown without leaking excluded claims into any briefing", () => {
+  const finding = sourceFinding("Unverified claim", 1, "Do not export");
+  finding.verification.direction_consistent = false;
+  const brief = juniorBriefContent({ page_count: 2, findings: [finding] }, "Title");
+  assert.match(brief.reason, /부호와 설명 방향/);
+  assert.ok(brief.text.includes(brief.reason));
+  assert.doesNotMatch(brief.text, /Unverified claim|Do not export/);
+});
+
+test("role notes have three optional bounded fields and a separate user attribution", () => {
+  const paper = { findings: [sourceFinding("Claim", 1, "Source")] };
+  assert.doesNotMatch(juniorBriefContent(paper, "Paper", "risk").text, /직접 쓴 메모/);
+  const fields = Object.fromEntries(BRIEF_NOTE_FIELDS.map(label => [label, "원문\n확인"]));
+  for (const role of roleOptions) {
+    const { selected, text } = juniorBriefContent(paper, "Paper", role.key, fields);
+    assert.equal(selected[0].quote, "Source");
+    assert.ok(text.includes("[직접 쓴 메모 · " + role.label + "]"));
+    for (const label of BRIEF_NOTE_FIELDS) assert.ok(text.includes(label + " · 원문 확인"));
+    assert.ok(text.indexOf("직접 쓴 메모") > text.indexOf("PDF p.1"));
+    assert.ok(text.indexOf("[전달 전 확인]") > text.indexOf("직접 쓴 메모"));
+  }
+  const long = juniorBriefContent(paper, "Title", "wealth", { "남은 질문": "a".repeat(BRIEF_NOTE_LIMIT + 1) });
+  assert.ok(long.text.includes("a".repeat(BRIEF_NOTE_LIMIT)));
+  assert.ok(!long.text.includes("a".repeat(BRIEF_NOTE_LIMIT + 1)));
 });

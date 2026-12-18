@@ -1,63 +1,63 @@
 .panel {
   margin: 20px 0;
   padding: clamp(14px, 2.4vw, 22px);
-  border: 1px solid var(--ps-border, #dce4ee);
+  border: 1px solid var(--ps-line, #d9e4e6);
   border-radius: 16px;
   background: var(--ps-paper, white);
-  color: var(--ps-ink, #132746);
+  color: var(--ps-ink, #102c3f);
   overflow-wrap: anywhere;
 }
 .heading h3 { margin: 0 0 6px; letter-spacing: -.03em; }
-.heading p, .panel .label { color: var(--ps-muted, #52657d); margin: 5px 0 12px; }
+.heading p, .panel .label { color: var(--ps-muted, #4b6471); margin: 5px 0 12px; }
 .methodSection, .roleSection, .briefSection { margin-top: 18px; }
 .methodSection h4, .roleSection h4, .briefSection h4 { margin: 0; }
 .methodList { display: grid; gap: 8px; }
-.methodCard, .briefDetails { border: 1px solid var(--ps-border, #dce4ee); border-radius: 10px; background: white; }
+.methodCard, .briefDetails { border: 1px solid var(--ps-line, #d9e4e6); border-radius: 10px; background: white; }
 .methodCard summary, .briefDetails summary {
   min-height: 44px;
   cursor: pointer;
   padding: 9px 13px;
   border-radius: 9px;
-  color: var(--ps-strong, #183f9e);
+  color: var(--ps-strong, #00594f);
   font-weight: 700;
 }
 .methodCard summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .methodCard summary::-webkit-details-marker { display: none; }
-.methodCard summary:hover, .briefDetails summary:hover { background: var(--ps-soft, #eef4ff); }
+.methodCard summary:hover, .briefDetails summary:hover { background: var(--ps-wash, #e4f4ef); }
 .methodCard[open] summary span { transform: rotate(45deg); }
 .methodCard dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px 16px; margin: 4px 13px 13px; }
-.methodCard dt, .roleSelector { color: var(--ps-muted, #52657d); font-weight: 700; }
+.methodCard dt, .roleSelector { color: var(--ps-muted, #4b6471); font-weight: 700; }
 .methodCard dd { margin: 0; }
 .panel .missing { color: #75440f; background: #fff7e9; padding: 10px; border-radius: 9px; }
-.roleSection, .briefSection { border-radius: 12px; padding: 16px; background: var(--ps-bg, #f6f8fc); }
+.roleSection, .briefSection { border-radius: 12px; padding: 16px; background: var(--ps-bg, #f4f7f8); }
 .roleHeading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: flex-start; }
 .roleSelector { display: grid; gap: 4px; max-width: 100%; }
 .roleSelector select {
   min-width: 0;
   min-height: 44px;
-  border: 1px solid #bdcce2;
+  border: 1px solid var(--ps-field, #b9cbce);
   background: white;
-  color: var(--ps-ink, #132746);
+  color: var(--ps-ink, #102c3f);
   font: inherit;
   font-size: 16px;
   border-radius: 9px;
   padding: 9px;
 }
-.roleSection > p { color: var(--ps-ink, #132746); margin: 10px 0; }
+.roleSection > p { color: var(--ps-ink, #102c3f); margin: 10px 0; }
 .questions { margin: 10px 0; padding-left: 20px; }
 .questions li { margin: 5px 0; }
-.questions li::marker { color: var(--ps-blue, #2154c5); font-weight: 700; }
-.roleSection .deliverable { margin-bottom: 0; padding-top: 12px; border-top: 1px solid var(--ps-border, #dce4ee); }
-.deliverable b { margin-right: 7px; color: var(--ps-strong, #183f9e); }
+.questions li::marker { color: var(--ps-accent, #006b60); font-weight: 700; }
+.roleSection .deliverable { margin-bottom: 0; padding-top: 12px; border-top: 1px solid var(--ps-line, #d9e4e6); }
+.deliverable b { margin-right: 7px; color: var(--ps-strong, #00594f); }
 .briefDetails textarea {
   display: block;
   width: 100%;
   min-height: 200px;
   resize: vertical;
   border: 0;
-  border-top: 1px solid var(--ps-border, #dce4ee);
+  border-top: 1px solid var(--ps-line, #d9e4e6);
   background: #fff;
-  color: var(--ps-ink, #132746);
+  color: var(--ps-ink, #102c3f);
   border-radius: 0 0 9px 9px;
   padding: 12px;
   font: inherit;
@@ -66,24 +66,52 @@
   white-space: pre-wrap;
 }
 .briefActions { display: flex; gap: 9px; flex-wrap: wrap; margin: 12px 0; }
-.copyButton, .saveButton {
-  min-height: 44px;
-  border: 1px solid #bdcce2;
-  color: var(--ps-strong, #183f9e);
-  background: white;
-  font-size: calc(15px * var(--reading-scale, 1));
-  font-weight: 700;
-  border-radius: 9px;
-  padding: 9px 14px;
+.briefActions button { font-size: calc(15px * var(--reading-scale, 1)); }
+.shortcuts, .sourceActions, .briefHeading, .omission { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.shortcuts a, .skip {
+  display: inline-flex; gap: 5px; align-items: center; min-height: 44px;
+  color: var(--ps-strong); font-weight: 650; text-decoration: none;
 }
-.copyButton { border-color: transparent; background: var(--ps-blue, #2154c5); color: white; }
-.copyButton:hover { background: var(--ps-strong, #183f9e); }
-.saveButton:hover { border-color: var(--ps-blue, #2154c5); }
-.panel .copyStatus { color: var(--ps-strong, #183f9e); }
+.shortcuts a { border-radius: 8px; background: var(--ps-wash); padding: 8px 12px; }
+.shortcuts a:hover, .skip:hover { text-decoration: underline; text-underline-offset: 4px; }
+.roleSection, .briefSection { min-width: 0; scroll-margin-top: calc(var(--report-offset, 120px) + 82px); }
+.briefHeading { justify-content: space-between; }
+.briefSection { border: 1px solid var(--ps-line); }
+.sources {
+  margin: 0 0 12px; padding: 0; list-style: none;
+  background: white; border-radius: 10px; border: 1px solid var(--ps-line);
+}
+.sourceItem {
+  display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  padding: 14px;
+}
+.sourceItem + .sourceItem { border-top: 1px solid var(--ps-line); }
+.sourceItem > :first-child { min-width: 0; flex: 1 1 240px; }
+.sourceItem strong { color: var(--ps-strong); }
+.sourceItem p { margin: 4px 0 0; }
+.sourceActions button[data-size="sm"] { min-height: 44px; font-size: calc(14px * var(--reading-scale, 1)); }
+.omission { padding: 12px; margin: 10px 0; border-radius: 10px; background: #fff7e9; color: #75440f; }
+.omission > :last-child { flex: 1 1 280px; }
+.briefDetails + .briefDetails { margin-top: 8px; }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 10px; padding: 12px; }
+.notes label { min-width: 0; font-weight: 650; }
+.notes label textarea {
+  min-height: 96px; margin-top: 6px; padding: 9px; line-height: 1.6;
+  border: 1px solid var(--ps-field); border-radius: 8px; font-weight: normal;
+}
+.notes textarea::placeholder { color: var(--ps-muted); }
+.noteRow { display: flex; align-items: center; gap: 8px; padding: 6px 12px; min-height: 44px; cursor: pointer; }
+.noteRow input { height: 18px; width: 18px; margin: 0; accent-color: var(--ps-accent); }
+.briefDetails .noteHint { color: var(--ps-muted); margin: 0 12px 12px; }
+.panel .copyStatus { color: var(--ps-strong, #00594f); }
 .briefSection .label:last-child { margin-bottom: 0; }
-.panel :is(select, summary, textarea, button):focus-visible { outline: 3px solid var(--ps-blue, #2154c5); outline-offset: 2px; }
+.panel :is(select, summary, textarea, button, a, input, [tabindex]):focus-visible { outline: 3px solid var(--ps-accent, #006b60); outline-offset: 2px; }
 @media(max-width: 600px) {
   .roleSelector, .roleSelector select, .briefActions button { width: 100%; }
+  .shortcuts a { flex: 1 1 auto; justify-content: center; padding: 6px 9px; }
+  .sourceItem { padding: 10px; }
+  .sourceActions { width: 100%; }
+  .sourceActions button { flex: 1 1 auto; }
   .roleSection, .briefSection { padding: 12px; }
   .methodCard dl { grid-template-columns: 1fr; gap: 0; }
   .methodCard dd { margin-bottom: 7px; }

@@ -4,6 +4,7 @@ export type LibrarySort = "newest" | "oldest" | "title" | "recent";
 type LibraryPaper = { id: string; title: string; status: string; created_at: string };
 type LibraryOptions = {
   query: string;
+  searchIndex?: Readonly<Record<string, string>>;
   status: string;
   sort: LibrarySort;
   favoritesOnly: boolean;
@@ -43,8 +44,9 @@ export function filterLibrary<T extends LibraryPaper>(papers: readonly T[], opti
     if (options.favoritesOnly && !options.favorites.has(paper.id)) return false;
     if (options.status !== "all" && currentStatus(paper, options.jobs) !== options.status) return false;
     if (!terms.length) return true;
-    const title = normalize(paper.title);
-    return terms.every((term) => title.includes(term));
+    const metadata = options.searchIndex?.[paper.id];
+    const searchable = normalize(typeof metadata === "string" ? paper.title + " " + metadata : paper.title);
+    return terms.every((term) => searchable.includes(term));
   }).sort((a, b) => {
     if (options.sort === "title") return a.title.localeCompare(b.title, "ko", { numeric: true });
     if (options.sort === "recent" && rank(a.id) !== rank(b.id)) return rank(a.id) - rank(b.id);

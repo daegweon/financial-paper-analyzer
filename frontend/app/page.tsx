@@ -1,24 +1,27 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { db } from "../lib/supabase";
 import { clampPdfPage, commitPdfPageInput, originalPdfPageUrl, pdfLinkNeedsRefresh } from "../lib/pdf-viewer";
-import { WelcomePanel, PaperSignalBrand } from "../components/WelcomePanel";
+import { AuthScreen } from "../components/AuthScreen";
+import { Button, Badge, Card } from "../components/ui";
+import { useLibrarySearch } from "../lib/use-library-search";
+import { PaperSignalBrand } from "../components/WelcomePanel";
 import { PdfTextSearch } from "../components/PdfTextSearch";
 import { ReadingShelf } from "../components/ReadingShelf";
 import { firstPaperCitation, findingReviewReasons, screenPassedFindingCandidates, paperText } from "../lib/junior-guide";
-import { LibraryBig, Compass, ChartColumn } from "lucide-react";
+import { LibraryBig, Compass, ChartColumn, BookOpen, ArrowDown, Plus, ShieldCheck } from "lucide-react";
 import { ResearchLibrary } from "../components/ResearchLibrary";
 import { BetaGettingStarted } from "../components/BetaGettingStarted";
 import { isAcceptedPdf, sourcePdfFailureMessage, uploadFailureMessage } from "../lib/beta-ux";
 import { JuniorPaperGuide } from "../components/JuniorPaperGuide";
 import { JuniorVisualReading } from "../components/JuniorVisualReading";
 import { JuniorWorkplaceGuide } from "../components/JuniorWorkplaceGuide";
-import { EvidencePopover } from "../components/EvidencePopover";
+import { EvidencePageCount, EvidencePopover } from "../components/EvidencePopover";
 import { authCallbackError, cleanAuthErrorUrl } from "../lib/auth-feedback";
-import { AnalysisWatchStopped, findActiveAnalysisJob, startAnalysisJob, waitForAnalysisJob } from "../lib/analysis-job";
-import type { ActiveAnalysisJob } from "../lib/analysis-job";
+import { AnalysisWatchStopped, checkApiHealth, findActiveAnalysisJob, startAnalysisJob, waitForAnalysisJob } from "../lib/analysis-job";
+import type { ActiveAnalysisJob, EngineMode } from "../lib/analysis-job";
 import type { User } from "@supabase/supabase-js";
 
 type Evidence = { page: number; quote: string; contexts?: string[] };
@@ -177,22 +180,18 @@ function sortPublicPapers(items: PublicPaper[], sort: PublicPaperSort): PublicPa
 }
 
 function authErrorMessage(error: unknown) {
-  const authError = error as { code?: string; message?: string };
-  const message = authError.message || "";
-  const normalized = message.toLowerCase();
-  if (authError.code === "email_address_not_authorized") {
-    return "현재 Supabase 기본 이메일 발송은 조직 구성원 주소만 허용합니다. 외부 주소 인증에는 Custom SMTP 설정이 필요합니다.";
-  }
-  if (authError.code === "over_email_send_rate_limit") {
-    return "이메일 발송 한도에 도달했습니다. 잠시 후 다시 시도하거나 Custom SMTP를 설정해 주세요.";
-  }
-  if (normalized.includes("provider is not enabled") || normalized.includes("unsupported provider")) {
-    return "Google 로그인이 아직 Supabase에서 활성화되지 않았습니다. Supabase Auth의 Google 공급자에 OAuth Client ID와 Client Secret을 등록해 주세요.";
-  }
-  if (normalized.includes("redirect") && normalized.includes("url")) {
-    return "로그인 복귀 주소가 Supabase Auth의 Redirect URL 허용 목록에 없습니다. 현재 PaperSignal 주소를 허용 목록에 추가해 주세요.";
-  }
-  return message || "인증 요청을 처리하지 못했습니다.";
+  const { code, message } = (error ?? {}) as { code?: string; message?: string };
+  const detail = message?.toLowerCase() ?? "";
+  if (code === "invalid_credentials" || detail.includes("invalid login credentials"))
+    return "이메일 또는 비밀번호를 확인해 주세요.";
+  if (code === "email_not_confirmed" || detail.includes("email not confirmed"))
+    return "받은편지함에서 이메일 인증을 마친 뒤 로그인해 주세요.";
+  if (code === "weak_password") return "더 긴 비밀번호를 입력해 주세요.";
+  if (code === "email_address_invalid") return "이메일 주소 형식을 확인해 주세요.";
+  if (code?.startsWith("over_")) return "요청이 많습니다. 잠시 후 다시 시도해 주세요.";
+  if (code === "email_address_not_authorized") return "인증 메일을 보낼 수 없습니다. Google 로그인을 이용해 주세요.";
+  if (/provider|redirect/.test(detail)) return "Google 로그인을 완료하지 못했습니다. 이메일 로그인을 이용해 주세요.";
+  return "인증을 완료하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.";
 }
 
 function studyDesignLabel(value?: string) {
@@ -310,7 +309,24 @@ export default function Home() {
   const previousUserIdRef = useRef<string | null>(null);
   const currentUserIdRef = useRef<string | null>(null);
   currentUserIdRef.current = user?.id ?? null;
-  const visiblePapers = papersOwnerId === user?.id ? papers : [];
+  const { searchIndex, onSearchIntent } = useLibrarySearch(user?.id, papers);
+  const [verifiedPages, setVerifiedPages] = useState<Record<string, number>>({});
+  const visiblePapers = useMemo(() => papersOwnerId === user?.id ? papers.map(paper => verifiedPages[paper.id]
+    ? { ...paper, page_count: verifiedPages[paper.id] } : paper) : [], [papersOwnerId, user?.id, papers, verifiedPages]);
+  const [discovering, setDiscovering] = useState(false);
+  useEffect(() => {
+    const heading = document.getElementById("paper-discovery-heading");
+    if (!heading) return;
+    const update = () => setDiscovering(heading.getBoundingClientRect().top < window.innerHeight * .4
+      || (window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1));
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [user?.id, boot, libraryLoading]);
   const [selected, setSelected] = useState<Paper | null>(null);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [readingScale, setReadingScale] = useState(100);
@@ -357,10 +373,12 @@ export default function Home() {
   const pdfSignRequestId = useRef(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [engineMode, setEngineMode] = useState<"gemini" | "openai" | "extractive" | "offline" | "unknown">("unknown");
+  const [engineMode, setEngineMode] = useState<EngineMode>("unknown");
   const [healthAttempt, setHealthAttempt] = useState(0);
   const [healthChecking, setHealthChecking] = useState(true);
   const online = engineMode !== "offline" && engineMode !== "unknown";
+  const analysisPaused = engineMode === "paused";
+  const canAnalyze = online && !analysisPaused;
   const [partialRecommendations, setPartialRecommendations] = useState(false);
   const [importTarget, setImportTarget] = useState("");
   const sessionEpoch = useRef(0);
@@ -451,33 +469,16 @@ export default function Home() {
   useEffect(() => {
     const api = process.env.NEXT_PUBLIC_API_URL;
     const controller = new AbortController();
-    let active = true;
-    const timeout = window.setTimeout(() => controller.abort(), 8000);
     setHealthChecking(true);
-    async function check() {
-      try {
-        if (!api) throw new Error();
-        const response = await fetch(api.replace(/\/$/, "") + "/health", {
-          signal: controller.signal, cache: "no-store",
-        });
-        if (!response.ok) throw new Error();
-        const payload = await response.json();
-        if (active) setEngineMode(payload.analysis_mode === "ai"
-          ? (payload.ai_provider === "gemini" ? "gemini" : "openai") : "extractive");
-      } catch {
-        if (active) setEngineMode("offline");
-      } finally {
-        window.clearTimeout(timeout);
-        if (active) setHealthChecking(false);
-      }
-    }
-    void check();
+    void checkApiHealth(api, controller.signal).then(mode => {
+      if (controller.signal.aborted) return;
+      setEngineMode(mode);
+      setHealthChecking(false);
+    });
     const reconnect = () => setHealthAttempt(value => value + 1);
     window.addEventListener("online", reconnect);
     return () => {
-      active = false;
       controller.abort();
-      window.clearTimeout(timeout);
       window.removeEventListener("online", reconnect);
     };
   }, [healthAttempt]);
@@ -497,6 +498,44 @@ export default function Home() {
     return () => observer.disconnect();
   }, [selected?.id, selectedOwnerId]);
 
+  // The table of contents follows the section being read inside the dialog.
+  useEffect(() => {
+    const panel = detailsRef.current;
+    const overlay = panel?.parentElement;
+    const nav = panel?.querySelector<HTMLElement>(".analysis-toc");
+    if (!panel || !overlay || !nav) return;
+    const links = Array.from(nav.querySelectorAll("a"));
+    const sections = links.map(link => panel.querySelector<HTMLElement>(link.hash));
+    let active = -1;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const edge = Math.min(nav.getBoundingClientRect().bottom, (panel.querySelector(".detail-toolbar")?.getBoundingClientRect().bottom ?? 0) + nav.offsetHeight) + 40;
+      let index = -1;
+      sections.forEach((section, i) => {
+        if (section && section.getBoundingClientRect().top <= edge) index = i;
+      });
+      if (index === active) return;
+      links[active]?.removeAttribute("aria-current");
+      active = index;
+      const link = links[index];
+      if (!link) return;
+      link.setAttribute("aria-current", "location");
+      if (link.offsetLeft < nav.scrollLeft || link.offsetLeft + link.offsetWidth > nav.scrollLeft + nav.clientWidth) {
+        nav.scrollLeft = link.offsetLeft - 12;
+      }
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
+    schedule();
+    overlay.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      overlay.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [selected?.id, analysis]);
+
   useLayoutEffect(() => {
     // Invalidate all private UI data whenever auth identity changes, including
     // account-to-account switches without an intervening null session.
@@ -506,6 +545,7 @@ export default function Home() {
     openRequestId.current += 1;
     pdfSignRequestId.current += 1;
     setPapers([]);
+    setVerifiedPages({});
     setPapersOwnerId(null);
     setLibraryError("");
     setLibraryLoading(false);
@@ -758,7 +798,7 @@ export default function Home() {
     append = false,
     targetUiPage = 1,
   ) {
-    if (!user || publicSearchLoading) return;
+    if (!user || !online || publicSearchLoading) return;
     // Pagination always uses the immutable query stored with the result set.
     // Editing/clearing the input must not invalidate already displayed results.
     const term = (queryOverride ?? publicQuery).trim();
@@ -854,7 +894,7 @@ export default function Home() {
   }
 
   async function importPublicPdf(url: string, title?: string) {
-    if (!user || busy || publicImporting) return;
+    if (!user || !online || busy || publicImporting) return;
     const ownerId = user.id;
     const epoch = sessionEpoch.current;
     const isCurrent = () => currentUserIdRef.current === ownerId && epoch === sessionEpoch.current;
@@ -1057,7 +1097,8 @@ export default function Home() {
     }
     const anchor = document.activeElement;
     if (anchor instanceof HTMLElement && detailsRef.current?.contains(anchor)) {
-      returnToReport.current = anchor.closest<HTMLElement>(".analysis-section, .analysis-anchor, [aria-label='PDF 본문 탐색']") ?? anchor;
+      returnToReport.current = anchor.matches('[data-testid="first-evidence"], #junior-brief button:not([aria-haspopup])')
+        ? anchor : anchor.closest<HTMLElement>(".analysis-section, .analysis-anchor, [aria-label='PDF 본문 탐색']") ?? anchor;
     }
     maybeRenewSourcePdf();
     setSourcePage(page);
@@ -1073,7 +1114,7 @@ export default function Home() {
     setSourceViewerOpen(false);
     requestAnimationFrame(() => {
       if (!anchor?.isConnected) return;
-      if (!anchor.hasAttribute("tabindex")) anchor.tabIndex = -1;
+      if (anchor.tabIndex < 0 && !anchor.hasAttribute("tabindex")) anchor.tabIndex = -1;
       anchor.focus({ preventScroll: true });
       anchor.scrollIntoView({ block: "start" });
     });
@@ -1132,7 +1173,7 @@ export default function Home() {
   }
 
   async function analyze() {
-    if (!selected || busy || detailLoading || jobLookupError || activeJob || !online) return;
+    if (!selected || busy || detailLoading || jobLookupError || activeJob || !canAnalyze || healthChecking) return;
     const epoch = sessionEpoch.current;
     const paper = selected;
     const openedRequestId = openRequestId.current;
@@ -1169,36 +1210,38 @@ export default function Home() {
 
   if (boot) return <main className="shell"><p>연구 공간을 불러오는 중...</p></main>;
 
-  if (!user) return <main className="auth">
-    <WelcomePanel />
-    <section className="login"><div className="form">
-      <h2>{signup ? "연구 공간 만들기" : "다시 만나서 반갑습니다."}</h2>
-      <p>내 라이브러리에서 금융 논문을 이어 읽으세요.</p>
-      <button type="button" className="google-button" disabled={authLoading} onClick={() => void googleAuth()}>
-        <span className="google-mark" aria-hidden="true">G</span>
-        {authLoading ? "Google 계정 연결 중..." : "Google로 계속하기"}
-      </button>
-      <div className="auth-divider"><span>또는</span></div>
-      <form onSubmit={auth}>
-        <label>이메일<input type="email" autoComplete="email" required value={email} onChange={event => { setEmail(event.target.value); setConfirmationPending(false); }} placeholder="name@example.com"/></label>
-        <label>비밀번호<input type="password" autoComplete={signup ? "new-password" : "current-password"} required minLength={signup ? 8 : 1} value={password} onChange={event => setPassword(event.target.value)} placeholder={signup ? "8자 이상 입력" : "비밀번호 입력"}/></label>
-        <button className="primary" disabled={authLoading}>{authLoading ? "인증 처리 중..." : signup ? "회원가입" : "로그인"} →</button>
-      </form>
-      <p className="note" role="status" aria-live="polite">{message}</p>
-      <p className="toggle"><button type="button" onClick={() => { setSignup(!signup); setConfirmationPending(false); setMessage(""); }}>{signup ? "로그인으로 돌아가기" : "계정이 없나요? 회원가입"}</button></p>
-      {confirmationPending && <div className="auth-confirmation" role="status">
-        <p>인증 메일 링크를 열면 이메일 확인 후 PaperSignal 연구 공간으로 돌아옵니다.</p>
-        <button type="button" className="resend" disabled={resendingConfirmation} onClick={() => void resendConfirmation()}>
-          {resendingConfirmation ? "재전송 요청 중..." : "인증 메일 다시 보내기"}
-        </button>
-      </div>}
-    </div></section>
-  </main>;
+  if (!user) return (
+    <AuthScreen
+      email={email}
+      password={password}
+      signup={signup}
+      loading={authLoading}
+      message={message}
+      confirmationPending={confirmationPending}
+      resending={resendingConfirmation}
+      onSubmit={auth}
+      onGoogle={googleAuth}
+      onEmailChange={value => {
+        setEmail(value);
+        setConfirmationPending(false);
+        setMessage("");
+      }}
+      onPasswordChange={setPassword}
+      onToggle={() => {
+        setSignup(!signup);
+        setConfirmationPending(false);
+        setPassword("");
+        setMessage("");
+      }}
+      onResend={resendConfirmation}
+    />
+  );
 
   const retryHealth = <button type="button" disabled={healthChecking} onClick={() => setHealthAttempt(value => value + 1)}>
     {healthChecking ? "연결 확인 중…" : "연결 다시 확인"}
   </button>;
   const offline = engineMode === "offline";
+  const readingOnly = offline || analysisPaused;
   const sortedSearchResults = publicSearch
     ? sortPublicPapers(publicSearch.results, publicSearch.sort)
     : [];
@@ -1229,46 +1272,53 @@ export default function Home() {
     </li>;
   }
 
-  const resultPages = selected?.page_count || analysis?.result.page_count || undefined;
-  const passedCount = analysis
-    ? screenPassedFindingCandidates({ ...analysis.result, page_count: resultPages }).length : 0;
+  // Prefer the parsed PDF. Until then, never link past the shorter stored length.
+  const lengths = [selected?.page_count, analysis?.result.page_count]
+    .filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0);
+  const resultPages = (selected && verifiedPages[selected.id]) || (lengths.length ? Math.min(...lengths) : undefined);
+  const readingResult = analysis ? { ...analysis.result, page_count: resultPages ?? 0 } : null;
+  const eligible = readingResult ? screenPassedFindingCandidates(readingResult) : [];
+  const firstFinding = eligible[0];
+  const passedCount = eligible.length;
+  const reportEpoch = sessionEpoch.current;
   const needsReview = (analysis?.result.findings?.length ?? 0) - passedCount;
   const variableEvidenceGroups = analysis?.result.methodology?.variables
     ? consolidateVariableEvidence(analysis.result.methodology.variables)
     : null;
 
-  return <main className="workspace">
+  return <EvidencePageCount.Provider value={resultPages ?? 0}><main className="workspace">
     <a href="#workspace-content" className="skip-link">연구 공간 본문으로 이동</a>
     <aside>
       <PaperSignalBrand />
       <p className="eyebrow">WORKSPACE</p>
       <nav aria-label="주요 메뉴">
-        <a className="nav" href="#workspace-content" aria-current="page"><LibraryBig size={17} aria-hidden="true" /> 논문 라이브러리</a>
-        <a className="nav" href="#paper-discovery-heading"><Compass size={17} aria-hidden="true" /> 공개 논문 찾기</a>
+        <a className="nav" href="#workspace-content" aria-current={!discovering ? "page" : undefined}><LibraryBig size={17} aria-hidden="true" /> 논문 라이브러리</a>
+        <a className="nav" href="#paper-discovery-heading" aria-current={discovering ? "page" : undefined}><Compass size={17} aria-hidden="true" /> 공개 논문 찾기</a>
         {isAdmin && <a className="nav admin-nav" href="/admin/ai-usage"><ChartColumn size={17} aria-hidden="true" /> AI 사용량 및 비용 관리</a>}
       </nav>
     </aside>
     <div className="content">
       <header className="workspace-header">
         <div className="workspace-mobile-brand"><PaperSignalBrand /></div>
-        <span className="workspace-breadcrumbs">Workspace / <b>논문 라이브러리</b></span>
+        <span className="workspace-breadcrumbs">연구 공간 / <b>{discovering ? "공개 논문 찾기" : "논문 라이브러리"}</b></span>
         <span className={"workspace-engine " + (engineMode === "gemini" || engineMode === "openai" ? "engine-ready" : "engine-pending")}>
-          ● {engineMode === "gemini" ? "Gemini AI 분석 활성화" : engineMode === "openai" ? "OpenAI 분석 활성화" : engineMode === "extractive" ? "텍스트 추출 모드" : offline ? "분석 서버 연결 끊김" : "서버 확인 중"}
+          ● {engineMode === "gemini" ? "Gemini AI 분석 활성화" : engineMode === "openai" ? "OpenAI 분석 활성화" : engineMode === "extractive" ? "텍스트 추출 모드" : analysisPaused ? "새 분석 일시 중단" : offline ? "분석 서버 연결 끊김" : "서버 확인 중"}
         </span>
         <span className="workspace-account" title={user.email ?? ""}>{user.email}</span>
         {isAdmin && <a className="workspace-admin-link" href="/admin/ai-usage">관리자 대시보드</a>}
         <button type="button" className="workspace-sign-out" onClick={() => void signOut()} disabled={signOutLoading}>{signOutLoading ? "로그아웃 중..." : "로그아웃"}</button>
       </header>
       <div className="body" id="workspace-content" tabIndex={-1}>
-        {offline && <div className="provider-notice service-offline" role="status">
-          <b>기존 분석과 원문을 계속 읽을 수 있습니다</b>
-          <p>새 AI 분석과 실시간 검색은 현재 이용할 수 없습니다. PDF를 올린 뒤 ‘본문 검색 준비’를 누르면 내 기기에서 원문을 검색할 수 있습니다.</p>
+        {readingOnly && <div className="provider-notice service-offline" role="status">
+          <b>{analysisPaused ? "새 분석 요청을 잠시 받지 않습니다" : "기존 분석과 원문을 계속 읽을 수 있습니다"}</b>
+          <p>{analysisPaused
+            ? "공개 논문 검색과 PDF 가져오기, 저장된 분석 열람은 계속 이용할 수 있습니다. ‘분석 작업’에서 기존 요청의 상태를 확인하세요."
+            : "새 AI 분석과 실시간 검색은 현재 이용할 수 없습니다. PDF를 올린 뒤 ‘본문 검색 준비’를 누르면 내 기기에서 원문을 검색할 수 있습니다."}</p>
           {retryHealth}
         </div>}
-        {engineMode === "gemini" && <div className="provider-notice"><b>Gemini 무료 티어 데이터 안내</b><p>현재 설정에서는 업로드한 논문에서 추출한 텍스트와 AI 응답이 Google 제품 개선에 사용되거나 사람 검토자가 처리할 수 있습니다. 공개·비기밀 논문만 업로드하고, 사내 미공개 자료나 개인정보가 포함된 문서는 올리지 마세요.</p></div>}
         <div className="heading">
           <div><p className="eyebrow">RESEARCH LIBRARY</p><h1 id="paper-library-heading" tabIndex={-1}>나의 연구 라이브러리</h1><p>저장한 논문을 이어 읽거나 <a href="#paper-discovery-heading">공개 논문을 찾아보세요.</a></p></div>
-          <button type="button" className="upload-button" disabled={busy || publicImporting} onClick={choosePdfFile}>＋ 논문 추가</button>
+          <Button className="upload-button" disabled={busy || publicImporting} onClick={choosePdfFile}><Plus size={18} aria-hidden="true" />논문 추가</Button>
           <input ref={uploadInputRef} type="file" accept=".pdf,application/pdf" hidden
             aria-label="분석할 PDF 파일 선택" disabled={busy || publicImporting}
             onChange={event => {
@@ -1278,6 +1328,10 @@ export default function Home() {
             }}/>
         </div>
 
+        {engineMode === "gemini" && <div className="data-notice">
+          <ShieldCheck size={18} aria-hidden="true" />
+          <span><b>공개·비기밀 논문만 올려 주세요.</b> Gemini 무료 버전에서는 추출한 본문과 AI 응답이 Google의 제품 개선과 사람의 검토에 사용될 수 있습니다.</span>
+        </div>}
         <section id="personal-research-workspace" className="personal-research-workspace" aria-label="내 작업 공간">
         {libraryLoading && <p role="status" className="library-loading">논문 목록을 불러오는 중입니다...</p>}
         {libraryError && <div className="library-recovery no-print" role="alert">
@@ -1289,9 +1343,9 @@ export default function Home() {
           <button type="button" disabled={libraryLoading} onClick={() => void refresh()}>저장된 논문 목록 확인</button>
           <button type="button" disabled={busy} onClick={choosePdfFile}>PDF 다시 선택</button>
         </div>}
-        <ResearchLibrary key={user.id} userId={user.id} loading={libraryLoading} loadError={Boolean(libraryError)}
+        <ResearchLibrary searchIndex={searchIndex} onSearchIntent={onSearchIntent} key={user.id} userId={user.id} loading={libraryLoading} loadError={Boolean(libraryError)}
           openedPaperId={selectedOwnerId === user.id ? selected?.id : undefined} papers={visiblePapers} busy={busy || publicImporting} onOpen={open} onResume={resumeAnalysis} />
-        <BetaGettingStarted offline={offline} key={"guide-" + user.id} userId={user.id} paperCount={visiblePapers.length}
+        <BetaGettingStarted offline={!online} canAnalyze={canAnalyze} key={"guide-" + user.id} userId={user.id} paperCount={visiblePapers.length}
           readyCount={visiblePapers.filter(paper => paper.status === "completed").length}
           busy={busy || publicImporting} onChoosePdf={choosePdfFile}/>
         </section>
@@ -1300,10 +1354,11 @@ export default function Home() {
             <div>
               <p className="eyebrow">DISCOVER & IMPORT</p>
               <h2 id="paper-discovery-heading" tabIndex={-1}>공개 금융 논문 찾아보기</h2>
-              {!offline && <p>주제를 선택하거나 제목을 검색하세요. 공개 PDF 주소를 알고 있다면 바로 가져올 수 있습니다.</p>}
+              {online && <p>주제를 선택하거나 제목을 검색하세요. 공개 PDF 주소를 알고 있다면 바로 가져올 수 있습니다.</p>}
             </div>
           </div>
-          {offline ? <ReadingShelf key={user.id} onChoosePdf={choosePdfFile} /> : <>
+          {engineMode === "unknown" ? <p role="status">공개 논문 검색 서버에 연결하고 있습니다…</p>
+            : offline ? <ReadingShelf key={user.id} onChoosePdf={choosePdfFile} /> : <>
           <form className="public-paper-url-form" onSubmit={event => {
             event.preventDefault();
             void importPublicPdf(publicPdfUrl.trim());
@@ -1416,6 +1471,8 @@ export default function Home() {
               {sortPublicPapers(publicRecommendations, publicSort).map(renderPublicPaper)}
             </ul>
           </div>}
+          {(publicSearchError || (!publicSearch && publicRecommendationsError)) &&
+            <ReadingShelf key={user.id} onChoosePdf={choosePdfFile} />}
           </>}
         </section>
       </div>
@@ -1473,18 +1530,17 @@ export default function Home() {
             <button type="button" className="close" aria-label="논문 상세 화면 닫기" onClick={closeDetails}>×</button>
           </div>
         </div>
-        <p className="eyebrow">PAPER INTELLIGENCE</p>
+        <p className="eyebrow">{!analysis ? "논문 열람" : analysis.result.mode === "llm" ? "AI 분석 보고서" : "원문 텍스트 추출"}</p>
         <h2 id="paper-detail-title">{selected.title}</h2>
-        <p>연구 설계부터 실증 결과까지 원문 페이지 근거와 함께 검토하세요.</p>
         {message && <div className="message no-print" role="status">{message}</div>}
         {detailLoading && <p role="status" className="library-loading">저장된 분석 결과와 진행 상황을 확인하고 있습니다…</p>}
-        {offline && <div className="provider-notice service-offline no-print" role="status">
-          <p>분석 서버에 연결할 수 없습니다. 원문과 저장된 분석은 그대로 열어볼 수 있습니다.</p>
+        {readingOnly && <div className="provider-notice service-offline no-print" role="status">
+          <p>{analysisPaused ? "새 분석 요청을 잠시 받지 않습니다." : "분석 서버에 연결할 수 없습니다."} 원문과 저장된 분석은 그대로 열어볼 수 있습니다.</p>
           {retryHealth}
         </div>}
         {activeJob && online && <div className="active-job-banner no-print" role="status">
           <strong>이미 진행 중인 분석이 있습니다.</strong>
-          <p>상태: {activeJob.status === "queued" ? "대기 중" : activeJob.stage === "gemini_analysis" ? "Gemini AI 분석 중" : "처리 중"} · 브라우저를 닫아도 서버 작업은 계속됩니다.</p>
+          <p>{activeJob.status === "queued" ? "대기 중" : activeJob.stage === "gemini_analysis" || activeJob.stage === "ai_analysis" ? "AI 분석 중" : "처리 중"} · 기존 요청의 진행 상황을 다시 확인할 수 있습니다.</p>
           <button type="button" className="primary" disabled={busy} onClick={() => void resumeAnalysis(selected, activeJob.id)}>
             {busy ? "작업 상태 확인 중..." : "진행 중인 분석 이어 확인 →"}
           </button>
@@ -1526,7 +1582,11 @@ export default function Home() {
         </section>}
         {sourcePdf?.paperId === selected.id && !detailLoading && (
           <PdfTextSearch key={selected.id} url={sourcePdf.url} onOpen={showOriginalPdfPage}
-            onPageCount={count => setSelected(previous => previous?.id === selected.id ? { ...previous, page_count: count } : previous)} />
+            onPageCount={count => {
+              if (reportEpoch !== sessionEpoch.current || !Number.isSafeInteger(count) || count < 1) return;
+              setVerifiedPages(previous => ({ ...previous, [selected.id]: count }));
+              setSourcePage(page => clampPdfPage(page, count));
+            }} />
         )}
         {jobLookupError && <div className="library-recovery no-print" role="alert">
           <p>{jobLookupError}</p>
@@ -1534,27 +1594,45 @@ export default function Home() {
         </div>}
         {!analysis
           ? !detailLoading && !jobLookupError && !activeJob && <div className="prompt">
-              <h3>{offline ? "원문 읽기" : "논문 분석 준비"}</h3>
+              <h3>{readingOnly ? "원문 읽기" : "논문 분석 준비"}</h3>
               <p>{engineMode === "gemini" || engineMode === "openai"
                 ? "연구 질문, 분석 방법, 주요 결과와 페이지별 인용 근거를 정리합니다."
-                : offline ? "PDF를 열어 논문의 초록과 결론, 주요 표부터 살펴보세요."
+                : readingOnly ? "PDF를 열어 논문의 초록과 결론, 주요 표부터 살펴보세요."
                 : online ? "현재는 원문 텍스트를 추출할 수 있습니다." : "분석 서버 상태를 확인하고 있습니다."}</p>
-              {offline && sourcePdf && !sourceViewerOpen && <button type="button" className="primary" onClick={toggleSourceViewer}>원문 읽기 시작</button>}
-              {online && <button disabled={busy} className="primary" onClick={() => void analyze()}>{busy ? "작업 상태 확인 중..." : "분석 시작 →"}</button>}
+              {readingOnly && sourcePdf && !sourceViewerOpen && <button type="button" className="primary" onClick={toggleSourceViewer}>원문 읽기 시작</button>}
+              {canAnalyze && <button disabled={busy || healthChecking} className="primary" onClick={() => void analyze()}>{busy ? "작업 상태 확인 중..." : "분석 시작 →"}</button>}
             </div>
           : <div className="result" data-reading-scale={readingScale} style={{ "--reading-scale": readingScale / 100 - 0.1 } as CSSProperties}>
-              <p className="mode">{analysis.result.mode === "llm"
-                ? "AI 구조화 분석 · 인용 근거 검증"
-                : "텍스트 추출 분석 · AI 생성 아님"}</p>
               {analysis.result.bibliographic && (
-                <section id="analysis-bibliography" className="analysis-section">
-                  <h3>논문 서지정보</h3>
-                  <p><b>{analysis.result.bibliographic.title}</b></p>
-                  <p><EvidenceList sourcePdfUrl={sourcePdf?.paperId === selected.id ? sourcePdf.url : undefined} onOpenSourcePage={showOriginalPdfPage} items={analysis.result.bibliographic.evidence}>{analysis.result.bibliographic.authors?.join(", ") || "저자 확인 불가"} · {analysis.result.bibliographic.year} · {analysis.result.bibliographic.venue}</EvidenceList></p>
+                <section id="analysis-bibliography" className="analysis-section" aria-label="논문 서지정보">
+                  {analysis.result.bibliographic.title && analysis.result.bibliographic.title.trim() !== selected.title.trim()
+                    && <p><b>{analysis.result.bibliographic.title}</b></p>}
+                  <p><EvidenceList sourcePdfUrl={sourcePdf?.paperId === selected.id ? sourcePdf.url : undefined} onOpenSourcePage={showOriginalPdfPage} items={analysis.result.bibliographic.evidence}>{[analysis.result.bibliographic.authors?.join(", ") || "저자 확인 불가", analysis.result.bibliographic.year, analysis.result.bibliographic.venue].filter(Boolean).join(" · ")}</EvidenceList></p>
                 </section>
               )}
               <section id="analysis-summary" className="analysis-section">
                 <h3>핵심 요약</h3><p>{analysis.result.summary}</p>
+                {firstFinding ? <Card className="first-finding">
+                  <div className="finding-label">
+                    <Badge variant="secondary">원문과 대조할 결과</Badge>
+                    <strong>{[firstFinding.reference, firstFinding.column].filter(Boolean).join(" · ") || "실증 결과"}</strong>
+                  </div>
+                  <p><EvidenceList items={[{ page: firstFinding.page, quote: firstFinding.quote }]}
+                    sourcePdfUrl={sourcePdf?.paperId === selected.id ? sourcePdf.url : undefined}
+                    onOpenSourcePage={showOriginalPdfPage}>{firstFinding.claim}</EvidenceList></p>
+                  <div className="finding-actions no-print">
+                    <Button data-testid="first-evidence" disabled={sourcePdf?.paperId !== selected.id}
+                      onClick={() => showOriginalPdfPage(firstFinding.page)}>
+                      <BookOpen size={17} aria-hidden="true" />원문 {firstFinding.page}쪽 대조하기
+                    </Button>
+                    <a href="#junior-brief">브리핑 작성 <ArrowDown size={15} aria-hidden="true" /></a>
+                  </div>
+                </Card> : needsReview > 0 && <Card className="first-finding review-finding">
+                  <strong>원문 확인이 필요한 결과 {needsReview}건</strong>
+                  <p>{resultPages ? "전체 " + resultPages + "쪽에서 근거와 수치를 함께 확인하지 못해 브리핑에서 제외했습니다."
+                    : "PDF 본문 검색을 준비해 전체 쪽수를 확인하면 인용 위치를 대조할 수 있습니다."}</p>
+                  <a className="no-print" href="#analysis-findings" onClick={() => setReviewOnly(true)}>확인이 필요한 항목으로 이동 ↓</a>
+                </Card>}
                 {analysis.result.summary_verification && <p className={analysis.result.summary_verification.status === "model_summary" ? "muted" : "verification-note"}>
                   요약 검증: {analysis.result.summary_verification.status === "model_summary" ? "원문 수치 1차 대조 통과" : analysis.result.summary_verification.status.startsWith("reconstructed") ? "검증된 방법론·실증 결과로 재구성" : "원문 근거 확인 필요"}
                 </p>}
@@ -1590,19 +1668,19 @@ export default function Home() {
               </nav>
               <div id="analysis-junior-guide" className="analysis-anchor">
                 <JuniorPaperGuide
-                  result={analysis.result}
+                  result={readingResult!}
                   sourcePdfUrl={sourcePdf?.paperId === selected.id ? sourcePdf.url : undefined}
                   onOpenSourcePage={showOriginalPdfPage}
                 />
               </div>
               <div id="analysis-visual-reading" className="analysis-anchor">
-                <JuniorVisualReading result={analysis.result}
+                <JuniorVisualReading result={readingResult!}
                   sourcePdfReady={sourcePdf?.paperId === selected.id}
                   onOpenSourcePage={showOriginalPdfPage}
                 />
               </div>
               <div id="analysis-workplace" className="analysis-anchor">
-                <JuniorWorkplaceGuide result={analysis.result} paperTitle={selected.title}
+                <JuniorWorkplaceGuide result={readingResult!} analysisCreatedAt={analysis.created_at} paperTitle={selected.title}
                   userId={user?.id ?? ""} paperId={selected.id}
                   sourcePdfReady={sourcePdf?.paperId === selected.id}
                   onOpenSourcePage={showOriginalPdfPage}
@@ -1703,7 +1781,7 @@ export default function Home() {
                 {!analysis.result.findings?.length
                   ? <p className="muted">검증된 실증 결과가 없습니다.</p>
                   : analysis.result.findings.map((finding, index) => {
-                    const citation = firstPaperCitation(finding.evidence, resultPages);
+                    const citation = firstPaperCitation(finding.evidence, resultPages ?? 0);
                     const passed = Boolean(paperText(finding.claim)) && !findingReviewReasons(finding.verification, citation).length;
                     return <article className={"analysis-card" + (reviewOnly && passed ? " print-only-finding" : "")} key={index}>
                       <p><EvidenceList sourcePdfUrl={sourcePdf?.paperId === selected.id ? sourcePdf.url : undefined} onOpenSourcePage={showOriginalPdfPage} items={finding.evidence}>{finding.claim}</EvidenceList></p>
@@ -1749,9 +1827,9 @@ export default function Home() {
               <section id="analysis-source-evidence" className="analysis-section"><h3>검증된 원문 근거 <small>{analysis.result.evidence?.length ?? 0}</small> <EvidenceList sourcePdfUrl={sourcePdf?.paperId === selected.id ? sourcePdf.url : undefined} onOpenSourcePage={showOriginalPdfPage} items={analysis.result.evidence}/></h3></section>
               {(analysis.result.warnings ?? []).map((warning, index) => <p className="warning" key={index}>{warning}</p>)}
               <p className="muted">분석 모델: {analysis.model} · 버전: {analysis.result.analysis_version ?? "legacy"}</p>
-              {online && !jobLookupError && !activeJob && <button disabled={busy} className="primary no-print" onClick={() => void analyze()}>{busy ? "분석 중..." : "다시 분석하기"}</button>}
+              {canAnalyze && !jobLookupError && !activeJob && <button disabled={busy || healthChecking} className="primary no-print" onClick={() => void analyze()}>{busy ? "분석 중..." : "다시 분석하기"}</button>}
             </div>}
       </section>
     </div>}
-  </main>;
+  </main></EvidencePageCount.Provider>;
 }

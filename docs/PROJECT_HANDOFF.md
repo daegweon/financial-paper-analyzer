@@ -5,9 +5,9 @@
 > **Last verified:** 2026-12-18 (Asia/Seoul)<br>
 > **Repository:** [daegweon/financial-paper-analyzer](https://github.com/daegweon/financial-paper-analyzer)  
 > **Production URL:** https://financial-paper-analyzer.vercel.app  
-> **Current product update** — [2026-12-18 changes, internal scoring, testing and restoration](PAPERSIGNAL_REFRESH_2026-12-18.md). Verify the live main SHA, Vercel aliases and the Railway services before operational changes. The November deployment summaries below are historical.
+> **Current product update** — [December 18 reading experience and deployment](PAPERSIGNAL_READING_2026-12-18.md). The earlier [refresh and scoring](PAPERSIGNAL_REFRESH_2026-12-18.md) describes the baseline and an expired Railway project.
 >
-> **Availability** — The pre-update GitHub main and Vercel production were both at `8e1ebe50741a3ee64a39811c1f7713a439c11445`. The API and worker had already been removed on 2026-12-13. On 2026-12-18 Railway explicitly declined redeployment due to trial expiry. Supabase reported healthy. No subscription, secrets, migrations, analysis model or authorization grants were changed.
+> **Availability** — The active production project is `sweet-respect`. The API runs on `financial-paper-analyzer` and the consumer runs on private `papersignal-worker`. The first production attempt returned a Supabase authentication failure on the worker. Verify the [live readiness response](https://financial-paper-analyzer-production.up.railway.app/health) and a successful claim RPC before concluding that new analysis is online. A running container is insufficient. Check later deployment logs for any change in status.
 >
 > **Recovery** — The previous commit is pinned on `backup/stable-2026-12-18`. The Git tag object is stored in [the release bundle](releases/stable-2026-12-18.bundle). Verify the ref on GitHub separately. Confirm both Railway services run the intended commit and verify real API and worker behavior once hosting is available.
 

@@ -2,7 +2,7 @@
 
 Evidence-first financial research paper workspace.
 
-[2026-12-18 product update and verification](docs/PAPERSIGNAL_REFRESH_2026-12-18.md) covers library search, in-browser PDF text search, comparison, evidence review, learning, administration, accessibility and recovery. At the release check, the Railway trial had expired. New analysis, live search, automated imports and admin APIs require a running backend. Stored reports and original documents remain accessible through Supabase when it is available.
+[December 18 reading experience and deployment](docs/PAPERSIGNAL_READING_2026-12-18.md) covers the current Railway services, their readiness checks, the UI review and the release tests. The [earlier refresh](docs/PAPERSIGNAL_REFRESH_2026-12-18.md) records the baseline comparison. Check the [API status](https://financial-paper-analyzer-production.up.railway.app/health) before starting a new analysis.
 
 ## Current project status and new-session handoff
 
@@ -21,10 +21,10 @@ The backend supports a provider switch. No provider API key is stored in the bro
 
 ### Current default: Gemini
 
-Set these variables on the Railway `papersignal-api` service:
+Set these variables on the private Railway `papersignal-worker` service. The API also uses the same provider and model names for reporting. Only the worker needs the Gemini key.
 
 - `AI_PROVIDER=gemini`
-- `GEMINI_API_KEY=<secret>`
+- `GEMINI_API_KEY` references the Railway shared variable of the same name.
 - `GEMINI_MODEL=gemini-3.5-flash-lite`
 - `GEMINI_FALLBACK_MODEL=gemini-3.6-flash`
 
@@ -97,19 +97,21 @@ Frontend (Vercel):
 
 Backend (Railway):
 - `AI_PROVIDER` (default `gemini`)
-- `GEMINI_API_KEY` (optional secret)
+- `GEMINI_API_KEY` (worker only, required for Gemini)
 - `GEMINI_MODEL` (default `gemini-3.5-flash-lite`, optimized for low-latency document parsing)
 - `GEMINI_FALLBACK_MODEL` (default `gemini-3.6-flash`, used on transient timeout/429/5xx or unavailable model responses)
 - `OPENAI_API_KEY` (optional secret for future provider switch)
 - `OPENAI_MODEL`
 - `SUPABASE_URL`
 - `SUPABASE_PUBLISHABLE_KEY`
-- `FRONTEND_ORIGIN`
+- `SUPABASE_SERVICE_ROLE_KEY` (API and worker, referenced from production shared variables)
+- `WORKER_PROBE_REQUIRED=true` (API) and `WORKER_PROBE_PORT=8081` (worker only)
+- `FRONTEND_ORIGIN` (API)
 - `PAPERSIGNAL_ADMIN_USER_IDS` (comma-separated approved Supabase Auth UUIDs; server-only administrator allowlist)
 - `PAPERSIGNAL_ADMIN_MONTHLY_AI_BUDGET_USD` (optional initial service-wide reporting budget)
 - `GEMINI_BILLING_MODE` (set to `free` or `paid_standard` only after confirming the actual Google AI Studio billing tier)
 
-Set secrets only in Railway's service Variables UI. Never commit them to GitHub or expose them as `NEXT_PUBLIC_*` variables. Keep the administrator allowlist empty until the intended Auth UUID is explicitly confirmed. Do not guess Gemini billing mode; unknown costs are excluded from confirmed-cost totals.
+Keep both production secrets in Railway shared variables and reference them only on the services listed above. Never commit them to GitHub or expose them as `NEXT_PUBLIC_*` variables. Keep the administrator allowlist empty until the intended Auth UUID is explicitly confirmed. Do not guess Gemini billing mode; unknown costs are excluded from confirmed-cost totals.
 
 ## Current PDF limits
 

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import socket
 from typing import Any
 
@@ -24,6 +25,7 @@ POLL_SECONDS = max(2, int(os.getenv("WORKER_POLL_SECONDS", "5")))
 LEASE_SECONDS = min(3600, max(300, int(os.getenv("WORKER_LEASE_SECONDS", "1200"))))
 HEARTBEAT_SECONDS = max(30, LEASE_SECONDS // 3)
 WORKER_ID = os.getenv("WORKER_ID", socket.gethostname())
+MAX_RETRY_SECONDS = 300
 
 
 def headers() -> dict[str, str]:
@@ -144,9 +146,50 @@ def validate_worker_config() -> None:
         raise RuntimeError("Check AI_PROVIDER and its API key and model before starting the worker.")
 
 
+async def _check_gemini_model(role: str, model_name: str) -> None:
+    """Observe model metadata only. Keys restricted to generation may deny GET."""
+    status = None
+    result = "invalid_model_name"
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", model_name):
+        try:
+            async with httpx.AsyncClient(timeout=3, follow_redirects=False, trust_env=False) as client:
+                response = await asyncio.wait_for(client.get(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}",
+                    headers={"x-goog-api-key": main.GEMINI_API_KEY},
+                ), timeout=5)
+            status = response.status_code
+            if status == 200:
+                body = response.json()
+                methods = body.get("supportedGenerationMethods") if isinstance(body, dict) else None
+                if not isinstance(methods, list):
+                    result = "invalid_response"
+                else:
+                    result = "available" if "generateContent" in methods else "unsupported"
+            else:
+                result = {401: "denied", 403: "denied", 404: "not_found", 429: "rate_limited"}.get(status, "http_error")
+        except (asyncio.TimeoutError, httpx.TimeoutException):
+            result = "timeout"
+        except ValueError:
+            result = "invalid_response"
+        except Exception:
+            # Do not log provider messages, URLs, or response content.
+            result = "unavailable"
+    log.info("Gemini metadata role=%s result=%s status=%s", role, result, status)
+
+
 async def run() -> None:
     validate_worker_config()
-    await run_with_probe(consume)
+    diagnostics = []
+    if main.AI_PROVIDER == "gemini" and os.getenv("WORKER_PROBE_PORT", "").strip():
+        for role, model in (("primary", main.GEMINI_MODEL), ("fallback", main.GEMINI_FALLBACK_MODEL)):
+            if model.strip():
+                diagnostics.append(asyncio.create_task(_check_gemini_model(role, model)))
+    try:
+        await run_with_probe(consume)
+    finally:
+        for diagnostic in diagnostics:
+            diagnostic.cancel()
+        await asyncio.gather(*diagnostics, return_exceptions=True)
 
 
 async def consume(readiness: QueueReadiness) -> None:
@@ -157,6 +200,7 @@ async def consume(readiness: QueueReadiness) -> None:
         LEASE_SECONDS,
     )
     queue_connected = False
+    delay = min(POLL_SECONDS, MAX_RETRY_SECONDS)
     async with httpx.AsyncClient(timeout=30) as client:
         while True:
             try:
@@ -166,6 +210,7 @@ async def consume(readiness: QueueReadiness) -> None:
                     log.info("Worker queue connected provider=%s", main.AI_PROVIDER)
                     queue_connected = True
                 if not job:
+                    delay = min(POLL_SECONDS, MAX_RETRY_SECONDS)
                     await asyncio.sleep(POLL_SECONDS)
                     continue
                 log.info(
@@ -175,6 +220,7 @@ async def consume(readiness: QueueReadiness) -> None:
                     job["attempts"],
                 )
                 await process_job(client, job, readiness)
+                delay = min(POLL_SECONDS, MAX_RETRY_SECONDS)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -182,8 +228,9 @@ async def consume(readiness: QueueReadiness) -> None:
                 queue_connected = False
                 # Client exceptions can include secret-bearing headers or URLs.
                 status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-                log.error("Worker loop failed error_type=%s status=%s", type(exc).__name__, status)
-                await asyncio.sleep(POLL_SECONDS)
+                log.error("Worker loop failed error_type=%s status=%s retry_seconds=%s", type(exc).__name__, status, delay)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, MAX_RETRY_SECONDS)
 
 
 if __name__ == "__main__":

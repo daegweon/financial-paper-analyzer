@@ -122,3 +122,16 @@ test("user-provided text is bounded; quiz explanations are static guidance", () 
   assert.ok(stages[2].extracted.includes("<script>"));
   assert.ok(buildStudyQuiz(result, "wealth").every((q) => q.explanation.length > 5));
 });
+
+test("saved progress remains addressable and new scores are scoped by analysis and source availability", () => {
+  const args = ["account_a", "paper_001", "risk"];
+  const before = "2026-12-18T09:00:00.000Z";
+  const key = studyStorageKey(...args, before);
+  assert.equal(studyStorageKey(...args), "papersignal:learning:v1:account_a:paper_001:risk");
+  assert.ok(key.includes("learning:v2:"));
+  assert.equal(key, studyStorageKey(...args, "2026-12-18T18:00:00+09:00"));
+  assert.notEqual(key, studyStorageKey(...args, "2026-12-18T09:00:00.100Z"));
+  assert.notEqual(key, studyStorageKey(...args, before, false));
+  assert.notEqual(key, studyStorageKey("account_b", "paper_001", "risk", before));
+  assert.equal(studyStorageKey(...args, "private paper title"), null);
+});

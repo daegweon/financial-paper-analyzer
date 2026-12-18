@@ -130,9 +130,17 @@ const ROLE_KEYS: JuniorRole[] = ["wealth", "risk", "research", "product", "techn
 const SAFE_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
 /** Only opaque account/paper identifiers are used. No paper text or private PDF URL is stored. */
-export function studyStorageKey(userId: string, paperId: string, role: JuniorRole): string | null {
+export function studyStorageKey(
+  userId: string, paperId: string, role: JuniorRole, analysisCreatedAt?: string, hasSource = true,
+): string | null {
   if (!SAFE_ID.test(userId) || !SAFE_ID.test(paperId) || !ROLE_KEYS.includes(role)) return null;
-  return "papersignal:learning:v1:" + userId + ":" + paperId + ":" + role;
+  const scope = userId + ":" + paperId + ":" + role;
+  if (!analysisCreatedAt) return "papersignal:learning:v1:" + scope;
+  // Reanalysis and a changed source question both invalidate the old quiz score.
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(analysisCreatedAt)) return null;
+  const created = Date.parse(analysisCreatedAt);
+  if (!Number.isFinite(created)) return null;
+  return "papersignal:learning:v2:" + scope + ":" + created + (hasSource ? ":source" : ":missing");
 }
 
 export function parseStudyProgress(raw: string | null): StudyProgress {

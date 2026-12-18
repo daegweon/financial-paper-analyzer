@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { buildVisualReadingCards, readingExercises } from "../lib/junior-visuals";
 import type { VisualFinding } from "../lib/junior-visuals";
+import { Badge, Button } from "./ui";
 import styles from "./JuniorVisualReading.module.css";
 
 type Props = {
@@ -22,14 +23,14 @@ function ReadingPractice() {
     <summary>숫자 해석 연습 · 가상 예시 {readingExercises.length}개 <ChevronDown size={17} aria-hidden="true" /></summary>
     <div className={styles.body}>
       <div className={styles.topics} role="group" aria-label="연습 주제">
-        {readingExercises.map((item, index) => <button key={item.topic} type="button"
-          aria-pressed={current === index} onClick={() => setCurrent(index)}>{item.topic}</button>)}
+        {readingExercises.map((item, index) => <Button key={item.topic} variant={current === index ? "default" : "outline"}
+          aria-pressed={current === index} onClick={() => setCurrent(index)}>{item.topic}</Button>)}
       </div>
       <p className={styles.exerciseTitle} id="reading-example" aria-live="polite">{exercise.question}</p>
       <div className={styles.choices} role="group" aria-labelledby="reading-example">
-        {exercise.options.map((option, index) => <button type="button" key={option}
+        {exercise.options.map((option, index) => <Button variant={index === answer ? "default" : "outline"} key={option}
           aria-pressed={index === answer}
-          onClick={() => setAnswers(prev => ({ ...prev, [current]: index }))}>{option}</button>)}
+          onClick={() => setAnswers(prev => ({ ...prev, [current]: index }))}>{option}</Button>)}
       </div>
       <div role="status">{answer !== undefined && <p className={correct ? styles.solution : styles.warning}>
         <b>{correct ? "정답입니다" : "다시 살펴보세요"}</b> {exercise.explanation}
@@ -44,10 +45,10 @@ export function JuniorVisualReading({ result, sourcePdfReady, onOpenSourcePage }
 
   function sourceButton(page: number, label: string) {
     const ready = sourcePdfReady && Boolean(onOpenSourcePage);
-    return <button type="button" className={styles.sourceButton}
+    return <Button variant="outline" className={styles.sourceButton}
       disabled={!ready} onClick={() => onOpenSourcePage?.(page)}>
       {label} {page}쪽 {ready ? "열기" : "· PDF 연결 대기"}
-    </button>;
+    </Button>;
   }
 
   return <section className={styles.section} aria-labelledby="junior-visual-heading">
@@ -62,10 +63,10 @@ export function JuniorVisualReading({ result, sourcePdfReady, onOpenSourcePage }
       <div className={styles.cards}>
         {cards.map((card, index) => <details className={styles.card} key={card.reference + "|" + card.column + "|" + index}>
           <summary className={styles.summary}>
-            <span className={styles.summaryTitle}><span className={styles.kind}>{card.kind === "chart" ? "그래프" : "표"}</span><b>{card.reference}</b>{card.column && <small>{card.column}</small>}</span>
-            <span className={card.screening === "screen_passed" ? styles.passed : styles.review}>
+            <span className={styles.summaryTitle}><Badge variant="outline">{card.kind === "chart" ? "그래프" : "표"}</Badge><b>{card.reference}</b>{card.column && <small>{card.column}</small>}</span>
+            <Badge className={styles.screening} variant={card.screening === "screen_passed" ? "secondary" : "warning"}>
               {card.screening === "screen_passed" ? "자동 1차 대조 통과" : "추가 원문 확인 필요"}
-            </span>
+            </Badge>
             <ChevronDown aria-hidden="true" size={17}/>
           </summary>
           <div className={styles.body}>

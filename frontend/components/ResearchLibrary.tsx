@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Bookmark, Clock3, FileText, Search, X } from "lucide-react";
+import { ArrowRight, Bookmark, BookOpen, Clock3, Download, FileText, ListChecks, Search, X } from "lucide-react";
+import { Badge, Button, Input } from "./ui";
 import {
   comparisonCsv, comparisonFinding, countLibrary, decodeIds, filterLibrary, jobFailureMessage, libraryStorageKey,
   rememberPaper, type ComparisonFinding, type LibrarySort,
@@ -36,6 +37,7 @@ type AnalysisResult = {
     data_sources?: string[];
     empirical_strategy?: string;
     identification_strategy?: string;
+    panel_dimensions?: { observation_unit?: string; observation_frequency?: string };
     variables?: { name?: string; role?: string; definition?: string }[];
   };
   page_count?: number;
@@ -110,6 +112,7 @@ function jobStageLabel(stage?: string) {
     pdf_extracted: "텍스트 추출 완료",
     pdf_download: "PDF 다운로드 및 텍스트 추출",
     gemini_analysis: "AI 분석",
+    ai_analysis: "AI 분석",
     completed: "완료",
     failed: "실패",
   };
@@ -157,6 +160,14 @@ function buildComparisonRows(entries: ComparisonEntry[]): ComparisonRow[] {
     {
       label: "연구 기간",
       values: values((result) => textOrDash(result.methodology?.period)),
+    },
+    {
+      label: "관측 단위",
+      values: values((result) => textOrDash(result.methodology?.panel_dimensions?.observation_unit)),
+    },
+    {
+      label: "관측 주기",
+      values: values((result) => textOrDash(result.methodology?.panel_dimensions?.observation_frequency)),
     },
     {
       label: "데이터 출처",
@@ -216,8 +227,24 @@ function buildComparisonRows(entries: ComparisonEntry[]): ComparisonRow[] {
   ];
 }
 
+function JobBadge({ status }: { status: string }) {
+  const variant = status === "completed" ? "default"
+    : ["failed", "queued", "processing"].includes(status) ? "warning" : "secondary";
+  return <Badge className={styles.paperStatus} variant={variant} data-status={status}>
+    {jobStatusLabel(status)}
+  </Badge>;
+}
+
+function LoadingRows() {
+  return <div className={styles.skeleton} aria-hidden="true">
+    <span /><span /><span />
+  </div>;
+}
+
 export function ResearchLibrary({
   papers,
+  searchIndex,
+  onSearchIntent,
   userId,
   loading,
   loadError,
@@ -227,6 +254,8 @@ export function ResearchLibrary({
   onResume,
 }: {
   papers: Paper[];
+  searchIndex?: Record<string, string>;
+  onSearchIntent?: () => void;
   userId: string;
   loading: boolean;
   loadError: boolean;
@@ -252,7 +281,9 @@ export function ResearchLibrary({
   const [jobsLoading, setJobsLoading] = useState(false);
   const [jobsError, setJobsError] = useState("");
   const [comparison, setComparison] = useState<ComparisonEntry[] | null>(null);
-  const comparisonDialogRef = useRef<HTMLElement | null>(null);
+  const comparisonDialogRef = useRef<HTMLDialogElement | null>(null);
+  const [differentOnly, setDifferentOnly] = useState(false);
+  const [jobLimit, setJobLimit] = useState(20);
   const comparisonTriggerRef = useRef<HTMLElement | null>(null);
   const [compareLoading, setCompareLoading] = useState(false);
   const [compareError, setCompareError] = useState("");
@@ -360,40 +391,10 @@ export function ResearchLibrary({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
-    const getFocusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    )).filter((element) => element.getClientRects().length > 0);
-
-    const focusable = getFocusable();
-    (focusable[0] ?? dialog).focus();
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setComparison(null);
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const items = getFocusable();
-      if (!items.length) {
-        event.preventDefault();
-        dialog.focus();
-        return;
-      }
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener("keydown", onKeyDown);
+    // The native top layer keeps background content inert for touch, keyboard and screen readers.
+    dialog.showModal();
     return () => {
-      document.removeEventListener("keydown", onKeyDown);
+      dialog.close();
       document.body.style.overflow = previousOverflow;
       previousFocus?.focus();
       comparisonTriggerRef.current = null;
@@ -411,11 +412,12 @@ export function ResearchLibrary({
   const counts = useMemo(() => countLibrary(papers, latestJobByPaper), [papers, latestJobByPaper]);
   const displayCount = (value: number) => (loading || loadError) && !papers.length ? "—" : String(value).padStart(2, "0");
   const visiblePapers = useMemo(() => filterLibrary(papers, {
-    query, status: statusFilter, sort: sortOrder, jobs: latestJobByPaper, favoritesOnly, favorites, history,
-  }), [papers, query, statusFilter, sortOrder, latestJobByPaper, favoritesOnly, favorites, history]);
+    query, searchIndex, status: statusFilter, sort: sortOrder, jobs: latestJobByPaper, favoritesOnly, favorites, history,
+  }), [papers, query, searchIndex, statusFilter, sortOrder, latestJobByPaper, favoritesOnly, favorites, history]);
   const papersById = useMemo(() => new Map(papers.map((paper) => [paper.id, paper])), [papers]);
   const recentPaper = history.map((id) => papersById.get(id)).find(Boolean);
   const selectedPapers = selectedIds.map((id) => papersById.get(id)).filter((paper): paper is Paper => !!paper);
+  const hasMetadata = !!searchIndex && Object.keys(searchIndex).length > 0;
   const filtering = !!query.trim() || statusFilter !== "all" || favoritesOnly;
 
   function toggleSelected(paperId: string) {
@@ -427,11 +429,10 @@ export function ResearchLibrary({
     else setSelectedIds([...ids, paperId]);
   }
 
-  async function openComparison() {
-    comparisonTriggerRef.current = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
-    if (selectedPapers.length < 2) return;
+  async function openComparison(trigger: HTMLButtonElement) {
+    if (selectedPapers.length < 2 || compareLoading) return;
+    comparisonTriggerRef.current = trigger;
+    setDifferentOnly(false);
     const request = ++comparisonRequest.current;
     setCompareLoading(true);
     setCompareError("");
@@ -459,11 +460,19 @@ export function ResearchLibrary({
     }
   }
 
+  const comparisonRows = useMemo(() => comparison ? buildComparisonRows(comparison) : [], [comparison]);
+  const differentRows = comparisonRows.filter(row => new Set(row.values).size > 1);
+  const visibleRows = differentOnly ? differentRows : comparisonRows;
+  const differingScope = differentRows
+    .filter(row => ["표본", "연구 기간", "관측 단위", "관측 주기"].includes(row.label))
+    .filter(row => new Set(row.values.filter(value => value !== "—")).size > 1)
+    .map(row => row.label);
+
   function downloadComparison() {
     if (!comparison?.length) return;
     const rows = [
       ["비교 항목", ...comparison.map((entry) => entry.paper.title)],
-      ...buildComparisonRows(comparison).map((row) => [row.label, ...row.values]),
+      ...visibleRows.map((row) => [row.label, ...row.values]),
     ];
     const blob = new Blob([comparisonCsv(rows)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -475,8 +484,6 @@ export function ResearchLibrary({
     anchor.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-
-  const comparisonRows = comparison ? buildComparisonRows(comparison) : [];
 
   return (
     <>
@@ -499,6 +506,7 @@ export function ResearchLibrary({
           <button type="button" key={tab} id={"tab-" + tab} role="tab" className={styles.tab}
             aria-controls={"panel-" + tab} aria-selected={activeTab === tab}
             tabIndex={activeTab === tab ? 0 : -1} onClick={() => setActiveTab(tab)}>
+            {tab === "library" ? <BookOpen size={16} aria-hidden="true" /> : <ListChecks size={16} aria-hidden="true" />}
             {tab === "library" ? "논문 목록" : "분석 작업"}
             <span>{tab === "library" ? papers.length : jobs.length === 100 ? "100+" : jobs.length}</span>
           </button>
@@ -514,10 +522,10 @@ export function ResearchLibrary({
 
       <div role="tabpanel" id="panel-library" aria-labelledby="tab-library" hidden={activeTab !== "library"}>
         {papers.length === 0 ? (
-          !loading && !loadError && <div className={styles.empty}>
+          loading ? <LoadingRows /> : !loadError && <div className={styles.empty}>
             <FileText size={28} aria-hidden="true" />
             <strong>첫 논문을 추가해 보세요.</strong>
-            <span>PDF를 올리거나 공개 논문을 찾아 분석할 수 있어요.</span>
+            <span>‘논문 추가’로 PDF를 올리거나 공개 논문을 찾아보세요.</span>
             <a href="#paper-discovery-heading">공개 논문 둘러보기 <ArrowRight size={15} aria-hidden="true" /></a>
           </div>
         ) : (
@@ -533,11 +541,17 @@ export function ResearchLibrary({
             )}
 
             <div className={styles.controls}>
-              <label className={styles.searchBox}>
+              <div className={styles.searchBox}>
                 <Search size={17} aria-hidden="true" />
-                <input ref={searchRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)}
-                  placeholder="논문 제목 검색" aria-label="논문 제목 검색" />
-              </label>
+                <Input ref={searchRef} type="search" value={query} onFocus={onSearchIntent}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder={hasMetadata ? "제목·저자·연도·방법 검색" : "논문 제목 검색"} aria-label="논문 제목 검색"
+                  aria-describedby={hasMetadata ? "library-search-scope" : undefined} />
+                {query && <Button variant="ghost" size="icon" type="button" className={styles.clearSearch}
+                  aria-label="검색어 지우기" onClick={() => { setQuery(""); searchRef.current?.focus(); }}>
+                  <X size={16} aria-hidden="true" />
+                </Button>}
+              </div>
               <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="분석 상태 필터">
                 <option value="all">모든 상태</option>
                 <option value="completed">분석 완료</option>
@@ -551,11 +565,15 @@ export function ResearchLibrary({
                 <option value="title">제목순</option>
                 <option value="recent">최근 열람순</option>
               </select>
-              <button type="button" className={styles.filterButton} aria-pressed={favoritesOnly}
-                onClick={() => setFavoritesOnly((current) => !current)} title="이 브라우저에 저장한 논문만 보기">
-                <Bookmark size={15} aria-hidden="true" fill={favoritesOnly ? "currentColor" : "none"} /> 즐겨찾기만 보기
-              </button>
+              <Button variant="outline" type="button" className={styles.filterButton} aria-pressed={favoritesOnly}
+                onClick={() => setFavoritesOnly((current) => !current)} title="이 브라우저에 저장한 논문만 보기" aria-label="즐겨찾기만 보기">
+                <Bookmark size={17} aria-hidden="true" fill={favoritesOnly ? "currentColor" : "none"} />
+                <span>즐겨찾기</span>
+              </Button>
             </div>
+            {hasMetadata && <p className={styles.searchScope} id="library-search-scope">
+              분석한 논문의 저자·발행연도·연구 방법까지 검색
+            </p>}
             {storageNotice && <p className={styles.notice} role="status">{storageNotice}</p>}
 
             <div className={styles.selectionBar}>
@@ -564,22 +582,25 @@ export function ResearchLibrary({
                 <button type="button" className={styles.linkButton} onClick={resetFilters}>필터 초기화</button>
               )}
               {selectedPapers.length ? (
-                <div className={styles.comparisonActions}>
+                <div className={styles.comparisonActions} role="group" aria-label="선택한 논문 비교 도구">
+                  <span role="status" className={styles.selectionStatus}>
+                    {selectedPapers.length === 1 ? "한 편 더 선택하세요" : selectedPapers.length + "편 선택"}
+                  </span>
                   <button type="button" className={styles.linkButton} disabled={compareLoading}
                     onClick={() => { setSelectedIds([]); setSelectionNotice(""); setCompareError(""); }}>
                     선택 해제
                   </button>
-                  <button type="button" className={styles.compareButton} disabled={selectedPapers.length < 2 || compareLoading}
-                    onClick={() => void openComparison()}>
+                  <Button type="button" className={styles.compareButton} disabled={selectedPapers.length < 2 || compareLoading}
+                    aria-haspopup="dialog" onClick={event => void openComparison(event.currentTarget)}>
                     {compareLoading ? "비교 준비 중..." : "선택 논문 비교 (" + selectedPapers.length + "/4)"}
-                  </button>
+                  </Button>
                 </div>
               ) : <small>체크한 논문 2~4편을 비교할 수 있어요.</small>}
             </div>
             {selectedPapers.length > 0 && (
               <div className={styles.chips} role="group" aria-label="비교 대상">
                 {selectedPapers.map((paper) => (
-                  <button key={paper.id} type="button" disabled={compareLoading}
+                  <button key={paper.id} type="button" disabled={compareLoading} title={paper.title}
                     aria-label={paper.title + " 비교 대상에서 제외"} onClick={() => toggleSelected(paper.id)}>
                     <span>{paper.title}</span><X size={14} aria-hidden="true" />
                   </button>
@@ -590,6 +611,7 @@ export function ResearchLibrary({
             {compareError && <p className={styles.error} role="alert">{compareError}</p>}
             {visiblePapers.length === 0 ? (
               <div className={styles.empty}>
+                {favoritesOnly && !favorites.size ? <Bookmark size={23} aria-hidden="true" /> : <Search size={23} aria-hidden="true" />}
                 <strong>{favoritesOnly && !favorites.size ? "즐겨찾기에 추가한 논문이 없습니다." : "검색 결과가 없습니다."}</strong>
                 <span>{favoritesOnly && !favorites.size ? "필터를 초기화하고 논문 옆 북마크를 눌러 보세요." : "검색어를 줄이거나 필터를 초기화해 보세요."}</span>
               </div>
@@ -611,7 +633,7 @@ export function ResearchLibrary({
                       <strong>{paper.title}</strong>
                       <small>{formatDate(paper.created_at)}{paper.page_count ? " · " + paper.page_count + "쪽" : ""}</small>
                     </span>
-                    <span className={styles.paperStatus} data-status={status}>{jobStatusLabel(status, paper.status)}</span>
+                    <JobBadge status={status} />
                   </button>
                   <button type="button" className={styles.bookmark} aria-label={paper.title + " 즐겨찾기"}
                     title={saved ? "즐겨찾기 해제" : "이 브라우저에 즐겨찾기 저장"} aria-pressed={saved}
@@ -647,19 +669,20 @@ export function ResearchLibrary({
             </p>
           )}
           {jobs.length === 0 ? (
-            !jobsLoading && !jobsError && <div className={styles.empty}>
+            jobsLoading ? <LoadingRows /> : !jobsError && <div className={styles.empty}>
+              <ListChecks size={25} aria-hidden="true" />
               <strong>아직 분석한 논문이 없습니다.</strong>
-              <span>논문을 열어 분석을 시작하면 이곳에서 진행 상황을 확인할 수 있어요.</span>
+              <span>요청한 논문의 분석 상태와 결과를 이곳에서 확인할 수 있어요.</span>
             </div>
           ) : (
             <>
-              {jobs.slice(0, 20).map((job) => {
+              {jobs.slice(0, jobLimit).map((job) => {
                 const paper = papersById.get(job.paper_id);
                 const active = job.status === "queued" || job.status === "processing";
                 return (
                   <article className={styles.jobRow} key={job.id}>
                     <div className={styles.jobMain}>
-                      <span className={styles.paperStatus} data-status={job.status}>{jobStatusLabel(job.status)}</span>
+                      <JobBadge status={job.status} />
                       <strong>{paper?.title || "논문 정보 없음"}</strong>
                       <small>{formatDate(job.created_at)} · {jobStageLabel(job.stage)}</small>
                       {job.status === "failed" && <p className={styles.jobError}>{jobFailureMessage(job.error_message)}</p>}
@@ -673,35 +696,49 @@ export function ResearchLibrary({
                   </article>
                 );
               })}
-              <p className={styles.listFooter}>최근 {Math.min(jobs.length, 20)}건 표시</p>
+              <div className={styles.listFooter}>
+                <span role="status">최근 {Math.min(jobs.length, jobLimit)}건 표시</span>
+                {jobs.length > jobLimit && <Button variant="outline" size="sm" type="button"
+                  onClick={() => setJobLimit(limit => limit + 20)}>이전 작업 더 보기</Button>}
+              </div>
             </>
           )}
         </>}
       </div>
 
       {comparison && (
-        <div className={styles.modalBackdrop} role="presentation" onClick={() => setComparison(null)}>
-          <section
-            className={styles.modal}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="paper-comparison-title"
-            tabIndex={-1}
-            ref={comparisonDialogRef}
-            onClick={(event) => event.stopPropagation()}
-          >
+        <dialog className={styles.modal} aria-labelledby="paper-comparison-title"
+          aria-describedby="paper-comparison-caption" ref={comparisonDialogRef}
+          onCancel={event => { event.preventDefault(); setComparison(null); }}
+          onClick={event => {
+            if (event.target !== event.currentTarget) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+              setComparison(null);
+            }
+          }}>
             <div className={styles.modalHeading}>
               <div>
                 <h3 id="paper-comparison-title">논문 비교 분석</h3>
-                <p>논문마다 표본과 연구 기간, 추정치의 단위가 같은지 먼저 확인하세요.</p>
+                <p id="paper-comparison-caption">{comparison.length}편 · 각 논문의 최근 완료 결과</p>
               </div>
-              <button type="button" className={styles.closeButton} onClick={() => setComparison(null)} aria-label="비교 창 닫기">×</button>
+              <Button variant="ghost" size="icon" type="button" className={styles.closeButton} onClick={() => setComparison(null)} aria-label="비교 창 닫기">
+                <X size={20} aria-hidden="true" />
+              </Button>
             </div>
+            <p className={styles.compareHelp}>{differingScope.length > 0
+              ? differingScope.join("·") + " 정보가 서로 다릅니다. 수치를 비교하기 전에 각 논문의 조건을 확인하세요."
+              : "추정치의 단위와 연구 기간이 같은지 먼저 확인하세요."}</p>
             <div className={styles.modalActions}>
-              <span>{comparison.length}편 비교 · 최근 완료 기준</span>
-              <button type="button" className={styles.exportButton} onClick={downloadComparison}>CSV 내보내기 ↓</button>
+              <Button variant="outline" type="button" aria-pressed={differentOnly} className={styles.filterButton}
+                disabled={!differentRows.length} onClick={() => setDifferentOnly(value => !value)}>
+                다른 항목만 보기 ({differentRows.length})
+              </Button>
+              <Button type="button" className={styles.exportButton} onClick={downloadComparison}>
+                <Download size={16} aria-hidden="true" /> {differentOnly ? "표시 항목 CSV" : "CSV 내보내기"}
+              </Button>
             </div>
-            <div className={styles.tableWrap} role="region" aria-label="논문 비교 표 가로 스크롤" tabIndex={0}>
+            <div className={styles.tableWrap} role="region" aria-label="논문 비교 표" tabIndex={0}>
               <table className={styles.compareTable}>
                 <thead>
                   <tr>
@@ -714,18 +751,22 @@ export function ResearchLibrary({
                   </tr>
                 </thead>
                 <tbody>
-                  {comparisonRows.map((row) => (
+                  {visibleRows.map((row) => (
                     <tr key={row.label}>
                       <th scope="row">{row.label}</th>
-                      {row.values.map((value, index) => <td key={comparison[index].paper.id}>{value}</td>)}
+                      {row.values.map((value, index) => <td key={comparison[index].paper.id}>
+                        <span className={styles.inlineTitle} aria-hidden="true">{index + 1} · {comparison[index].paper.title}</span>
+                        {value}
+                      </td>)}
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <p className={styles.modalFootnote}>표의 — 표시는 정보가 없는 항목입니다. 중요한 수치와 인용은 원문 PDF에서 확인하세요.</p>
-          </section>
-        </div>
+            <p className={styles.modalFootnote} role="status">
+              {visibleRows.length}개 항목 표시 · — 는 정보 없음 · CSV에는 현재 표시한 항목만 저장됩니다.
+            </p>
+        </dialog>
       )}
     </section>
     </>

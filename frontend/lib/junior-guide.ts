@@ -7,6 +7,9 @@ export type JuniorEvidence = { page: number; quote: string };
 
 export type JuniorFinding = {
   claim?: string;
+  table_reference?: string;
+  model_or_column?: string;
+  significance_legend_evidence?: JuniorEvidence[];
   verification?: {
     status?: string;
     numeric_supported?: boolean;
@@ -95,17 +98,44 @@ export function findingReviewReasons(check: JuniorFinding["verification"], citat
   return reasons;
 }
 
-export function screenPassedFindingCandidates(result: JuniorGuideResult): Array<{
+export type SourcedFinding = {
   claim: string;
   page: number;
   quote: string;
-}> {
-  return (Array.isArray(result.findings) ? result.findings : []).flatMap((finding) => {
+  reference: string;
+  column: string;
+  legend: JuniorEvidence | null;
+};
+
+function assessFindings(result: JuniorGuideResult) {
+  const eligible: SourcedFinding[] = [];
+  const reviewReasons = new Set<string>();
+  let outOfRangeCount = 0;
+  for (const finding of Array.isArray(result.findings) ? result.findings : []) {
     const claim = paperText(finding?.claim);
     const citation = firstPaperCitation(finding?.evidence, result.page_count);
-    if (!claim || !citation || findingReviewReasons(finding.verification, citation).length) return [];
-    return [{ claim, ...citation }];
-  });
+    const reasons = findingReviewReasons(finding?.verification, citation);
+    if (!claim || !citation || reasons.length) {
+      if (!claim) reviewReasons.add("결과 설명이 누락되었습니다.");
+      if (!citation && result.page_count && result.page_count > 0 && firstPaperCitation(finding?.evidence)) {
+        outOfRangeCount++;
+      }
+      for (const reason of reasons) reviewReasons.add(reason);
+      continue;
+    }
+    // Keep the original row attached. Two columns can report the same claim.
+    eligible.push({
+      claim, ...citation,
+      reference: paperText(finding.table_reference),
+      column: paperText(finding.model_or_column),
+      legend: firstPaperCitation(finding.significance_legend_evidence, result.page_count),
+    });
+  }
+  return { eligible, outOfRangeCount, reviewReasons: [...reviewReasons] };
+}
+
+export function screenPassedFindingCandidates(result: JuniorGuideResult): SourcedFinding[] {
+  return assessFindings(result).eligible;
 }
 
 export function suggestedJuniorTerms(result: JuniorGuideResult): JuniorTerm[] {
@@ -133,9 +163,9 @@ const SAMPLE_CHECKS = new Map([
 export function juniorGuideSummary(result: JuniorGuideResult) {
   const method = result.methodology;
   const panel = method?.panel_dimensions;
-  const eligibleFindings = screenPassedFindingCandidates(result);
+  const { eligible: eligibleFindings, outOfRangeCount, reviewReasons } = assessFindings(result);
   const findings = eligibleFindings.slice(0, 3);
-  const totalFindings = result.findings?.length ?? 0;
+  const totalFindings = Array.isArray(result.findings) ? result.findings.length : 0;
   const limitations = (result.limitations ?? [])
     .map((entry) => paperText(entry?.description))
     .filter((value): value is string => Boolean(value))
@@ -154,6 +184,8 @@ export function juniorGuideSummary(result: JuniorGuideResult) {
       strategy: paperText(method?.empirical_strategy) || null,
     },
     findings,
+    outOfRangeCount,
+    reviewReasons,
     reviewNeededFindingCount: Math.max(0, totalFindings - eligibleFindings.length),
     additionalScreenedFindingsCount: Math.max(0, eligibleFindings.length - findings.length),
     limitations,

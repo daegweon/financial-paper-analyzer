@@ -50,11 +50,15 @@ export function JuniorPaperGuide({ result, sourcePdfUrl, onOpenSourcePage }: Pro
         {guide.findings.length ? <ol className={styles.findings}>
           {guide.findings.map((finding, index) => <li key={index}>
             <p><EvidencePopover
-              items={[{ page: finding.page, quote: finding.quote }]}
+              items={[{ page: finding.page, quote: finding.quote }, ...(finding.legend ? [finding.legend] : [])]}
               sourcePdfUrl={sourcePdfUrl}
               onOpenSourcePage={onOpenSourcePage}
               label="실증 결과 원문 근거"
             >{finding.claim}</EvidencePopover></p>
+            <small className={styles.location}>
+              {[finding.reference, finding.column, "원문 " + finding.page + "쪽", finding.legend && "표 주석 " + finding.legend.page + "쪽"]
+                .filter(Boolean).join(" · ")}
+            </small>
           </li>)}
         </ol> : <p className={styles.unknown}>자동 근거 대조를 통과한 실증 결과가 없습니다. 결과를 임의로 추정하지 않습니다.</p>}
         {guide.findings.length > 0 && <p className={styles.footnote}>인용문과 수치를 자동으로 대조한 결과입니다. 실무에 쓰기 전에는 직접 원문을 확인하세요.</p>}

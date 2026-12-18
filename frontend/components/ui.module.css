@@ -1,0 +1,36 @@
+.button, .badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45em;
+  font-weight: 650;
+  line-height: 1.45;
+  border: 1px solid transparent;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.button {
+  min-height: 44px;
+  padding: 9px 16px;
+  border-radius: 9px;
+  font-size: 14px;
+  transition: background .15s, border-color .15s, box-shadow .15s;
+}
+.button[data-size=sm] {min-height: 36px; padding: 6px 11px; font-size: 13px}
+.button[data-size=icon] {padding: 0; width: 44px; height: 44px}
+.button svg, .badge svg {flex: none; pointer-events: none}
+.default {background: var(--ps-accent); color: white; box-shadow: 0 1px 2px #102c3f16}
+.outline {color: var(--ps-ink); background: white; border-color: var(--ps-field)}
+.secondary {background: var(--ps-wash); color: var(--ps-strong)}
+.ghost {background: transparent; color: var(--ps-muted)}
+.warning {background: #fff3dd; color: #794406; border-color:#efd8ae}
+.button.default:hover:enabled {background: var(--ps-strong)}
+.button:is(.outline,.ghost,.secondary):hover:enabled {background: #e2f1ee; color: var(--ps-strong); border-color: #90b8b0}
+.button:disabled {opacity: .52; box-shadow: none}
+.badge {font-size: .8em; border-radius: 20px; padding: 3px 9px}
+.input {width: 100%; min-width: 0; background: #fff; min-height: 44px; font-size: 16px; border: 1px solid var(--ps-field); border-radius: 9px; padding: 9px 13px; box-shadow: 0 1px 2px #102c3f08}
+.input::placeholder {color:#637781}
+.button:focus-visible, .input:focus-visible {outline: 2px solid var(--ps-accent); outline-offset: 2px; box-shadow: 0 0 0 5px #00746819}
+.input[aria-invalid=true] {border-color: #ad3f24}
+.card {display:flex; flex-direction:column; gap:14px; color:var(--ps-ink); background:#fff; border:1px solid var(--ps-line); border-radius:14px; box-shadow:0 2px 6px #102c3f07}
+@media (pointer:coarse) {.button[data-size=sm] {min-height:44px}}

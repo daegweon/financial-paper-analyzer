@@ -106,3 +106,12 @@ test("comparison cannot pass unsupported, missing or contradictory findings", ()
     assert.doesNotMatch(row, /1차 대조 통과/);
   }
 });
+
+test("search joins only matching paper metadata and tolerates partial index coverage", () => {
+  const searchIndex = { b: "가나다 2024 패널 회귀분석", c: "라마바 2017 EVENT STUDY", stale: "금리 ETF 가나다" };
+  assert.deepEqual(matches({ query: "ETF 가나다 ２０２４ 회귀", searchIndex }), ["b"]);
+  assert.deepEqual(matches({ query: "환율 EVENT", searchIndex }), ["c"]);
+  assert.deepEqual(matches({ query: "가나다 환율", searchIndex }), []);
+  assert.deepEqual(matches({ query: "ETF", searchIndex }), ["b", "a"]);
+  assert.deepEqual(matches({ query: "가나다" }), []);
+});
