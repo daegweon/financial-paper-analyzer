@@ -1,57 +1,76 @@
-.section{margin:18px 0 24px;padding:20px;border:1px solid #d9e4ee;border-radius:13px;background:#f8fafc;color:#273e50}
-.header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-.eyebrow{font-size:10px;font-weight:800;letter-spacing:1.6px;color:#446b8b;margin:0 0 4px}
-.header h3{font-size:17px;letter-spacing:-.3px;color:#193c52;margin:0 0 7px}
-.header p:not(.eyebrow){font-size:12px;line-height:1.7;color:#566f81;margin:0}
-.tag{white-space:nowrap;border-radius:100px;padding:6px 10px;border:1px solid #b9cddd;color:#325f7b;font-size:11px;font-weight:700}
-.lesson{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
-.lesson>div{border:1px solid #e1e8f0;border-radius:9px;padding:13px 15px;background:#fff}
-.lesson strong{font-size:12px;color:#244b65}.lesson p{font-size:11px;line-height:1.75;color:#526b7d;margin:7px 0 0}
-.educationNote{font-size:10px;line-height:1.7;color:#586e7b;margin:11px 0 15px}
-.educationNote b{color:#3d5c71}.empty{border-radius:8px;background:#fff7e9;padding:13px;font-size:12px;line-height:1.7;color:#775c37}
-.count{font-size:11px;color:#526b7d;margin:18px 0 9px}.cards{display:grid;gap:9px}
-.card{background:#fff;border:1px solid #d9e5ea;border-radius:9px;min-width:0;overflow:hidden}
-.summary{cursor:pointer;min-height:49px;padding:11px 13px;display:flex;justify-content:space-between;gap:12px;align-items:center;list-style-position:inside;overflow-wrap:anywhere}
-.summary:hover{background:#f4f9fc}.summary:focus-visible{outline:3px solid #196997;outline-offset:-3px}
-.summaryTitle{display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0;font-size:12px;color:#274658}
-.summaryTitle small{font-size:10px;color:#678092;font-weight:500}
-.kind{padding:4px 7px;border-radius:4px;background:#e6f0f6;color:#335e78;font-size:10px;font-weight:750}
-.passed,.review{font-size:10px;font-weight:750;flex-shrink:0;white-space:normal;text-align:right}
-.passed{color:#20765c}.review{color:#976124}.body{border-top:1px solid #e4edf1;padding:14px 16px 17px}
-.factsLabel{font-size:10px;font-weight:800;color:#527287;margin:0 0 7px}
-.claim{font-size:12px;line-height:1.8;color:#294354;margin:0 0 10px;white-space:pre-wrap;overflow-wrap:anywhere}
-.fields{display:grid;grid-template-columns:minmax(98px,155px) 1fr;gap:6px 12px;font-size:11px;line-height:1.7;margin:10px 0}
-.fields dt{font-weight:800;color:#597184}.fields dd{color:#293f4e;margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
-.quote{margin:12px 0;padding:10px 12px;border-left:3px solid #83b8cb;background:#f7fbfd;border-radius:0 6px 6px 0}
-.quote b{font-size:10px;color:#3b6d83}.quote p{font-size:11px;line-height:1.7;color:#3c5f72;margin:5px 0 0;overflow-wrap:anywhere}
-.warning{font-size:11px;color:#876535;background:#fffaef;border-radius:6px;padding:10px}
-.sourceButton{min-height:44px;padding:10px 12px;border:1px solid #266b83;border-radius:7px;background:#eaf5f8;color:#1c5870;font-size:12px;font-weight:800;cursor:pointer;text-align:left}
-.sourceButton:disabled{opacity:.7;cursor:not-allowed;border-color:#b6ccd4}.sourceButton:focus-visible{outline:3px solid #1b6b94;outline-offset:2px}
-.checks{margin-top:14px;background:#f8fafb;border:1px solid #e6eaee;border-radius:8px;padding:12px}
-.checks strong{font-size:12px;color:#38576b}.checks ol{margin:7px 0 0;padding-left:20px;font-size:11px;line-height:1.9;color:#4b6778}
-.disclaimer{font-size:10px;line-height:1.75;color:#667f8f;margin:12px 0 0}
-@media(max-width:620px){.section{padding:13px}.header{flex-direction:column}.lesson{grid-template-columns:1fr}.summary{align-items:flex-start;flex-direction:column;gap:6px}.passed,.review{text-align:left}.body{padding:13px}.fields{grid-template-columns:1fr;gap:3px}.fields dd{margin-bottom:7px}}
-
-
-/* Increase the visual-reading lesson's explanatory type without enlarging labels excessively. */
-.header h3 { font-size: 19px; }
-.header p:not(.eyebrow) { font-size: 14px; }
-.tag { font-size: 12px; }
-.lesson strong { font-size: 14px; }
-.lesson p { font-size: 13px; line-height: 1.85; }
-.educationNote { font-size: 12px; line-height: 1.8; }
-.empty { font-size: 13px; }
-.count { font-size: 13px; }
-.summaryTitle { font-size: 14px; }
-.summaryTitle small { font-size: 12px; }
-.kind,.passed,.review { font-size: 11px; }
-.factsLabel { font-size: 12px; }
-.claim { font-size: 14px; line-height: 1.85; }
-.fields { font-size: 13px; line-height: 1.8; }
-.quote b { font-size: 12px; }
-.quote p { font-size: 13px; line-height: 1.8; }
-.warning { font-size: 13px; line-height: 1.8; }
-.sourceButton { font-size: 13px; }
-.checks strong { font-size: 14px; }
-.checks ol { font-size: 13px; line-height: 2; }
-.disclaimer { font-size: 12px; line-height: 1.8; }
+.section {
+  margin: 20px 0;
+  padding: clamp(14px, 2.4vw, 22px);
+  background: var(--ps-paper, white);
+  border: 1px solid var(--ps-border, #dce4ee);
+  border-radius: 16px;
+  color: var(--ps-ink, #132746);
+  overflow-wrap: anywhere;
+}
+.header h3 { margin: 0 0 6px; letter-spacing: -.03em; }
+.header p, .section .count, .section .disclaimer { margin: 5px 0 12px; color: var(--ps-muted, #52657d); }
+.section .count { font-weight: 700; color: var(--ps-ink, #132746); margin: 16px 0 8px; }
+.cards { display: grid; gap: 9px; }
+.card, .practice { min-width: 0; border: 1px solid var(--ps-border, #dce4ee); border-radius: 12px; }
+.summary, .practice summary {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  min-height: 48px;
+  border-radius: 11px;
+  padding: 11px 14px;
+  list-style: none;
+}
+.section summary::-webkit-details-marker { display: none; }
+.summary:hover, .practice summary:hover { background: var(--ps-bg, #f6f8fc); }
+.section details[open] > summary > svg { transform: rotate(180deg); }
+.summaryTitle { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.summaryTitle small { color: var(--ps-muted, #52657d); font-size: .95em; }
+.kind { font-size: .9em; font-weight: 700; padding: 1px 8px; background: var(--ps-soft, #eef4ff); color: var(--ps-strong, #183f9e); border-radius: 6px; }
+.passed, .review { font-size: .93em; font-weight: 700; }
+.passed { color: #146846; }
+.review { color: #86510f; }
+.body { padding: 14px; border-top: 1px solid var(--ps-border, #dce4ee); }
+.section .claim, .section .exerciseTitle { margin: 0; color: var(--ps-ink, #132746); font-weight: 650; }
+.fields { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 14px; margin: 10px 0; font-variant-numeric: tabular-nums; }
+.fields dt { font-weight: 700; color: var(--ps-muted, #52657d); }
+.fields dd { margin: 0; }
+.quote { margin: 12px 0; padding: 12px; border-left: 3px solid var(--ps-blue, #2154c5); background: var(--ps-bg, #f6f8fc); border-radius: 0 10px 10px 0; }
+.quote b { font-size: inherit; color: var(--ps-strong, #183f9e); }
+.quote p { margin: 4px 0 10px; color: var(--ps-ink, #132746); }
+.section .warning, .section .solution, .section .empty { padding: 10px 12px; background: #fff7e9; color: #75440f; margin: 0 0 10px; border-radius: 9px; }
+.section .solution { background: #edf9f2; color: #115f3d; }
+.section .checks { margin: 12px 0 0; color: var(--ps-muted, #52657d); }
+.section .disclaimer { margin-top: 12px; }
+.practice { margin-top: 15px; }
+.practice summary { grid-template-columns: minmax(0, 1fr) auto; background: var(--ps-soft, #eef4ff); color: var(--ps-strong, #183f9e); font-weight: 750; }
+.topics, .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.choices { margin: 10px 0 0; }
+.section button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid #bdcce2;
+  background: #fff;
+  font-size: calc(15px * var(--reading-scale, 1));
+  font-weight: 650;
+  color: var(--ps-ink, #132746);
+  text-align: left;
+}
+.section .sourceButton, .section button:hover:not(:disabled) { color: var(--ps-strong, #183f9e); border-color: var(--ps-blue, #2154c5); }
+.section button:disabled { cursor: not-allowed; }
+.section button[aria-pressed="true"], .section button[aria-pressed="true"]:hover { background: var(--ps-blue, #2154c5); color: white; border-color: transparent; }
+.practice [role="status"] p { margin: 12px 0 0; }
+.section :is(summary, button):focus-visible { outline: 3px solid var(--ps-blue, #2154c5); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .summary { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+  .summary svg { grid-area: 1 / 2; }
+  .summary .review, .summary .passed { grid-column: 1 / -1; }
+  .fields { grid-template-columns: 1fr; gap: 1px; }
+  .fields dd { margin-bottom: 6px; }
+  .topics { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .topics button { text-align: center; }
+  .choices button { flex: 1 0 auto; max-width: 100%; }
+}

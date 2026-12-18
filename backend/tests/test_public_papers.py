@@ -278,3 +278,164 @@ def test_author_sort_is_supported_for_client_side_sorting(monkeypatch):
 def test_recommendations_require_authentication():
     response = TestClient(main.app).get("/api/public-papers/recommendations")
     assert response.status_code == 401
+
+
+def oa_work(number, **overrides):
+    return {
+        "id": f"https://openalex.org/W{number}",
+        "title": f"Portfolio {number}",
+        "open_access": {"is_oa": True},
+        "best_oa_location": {"is_oa": True, "pdf_url": f"https://publisher.org/{number}.pdf"},
+        **overrides,
+    }
+
+
+@pytest.fixture
+def public_api(monkeypatch):
+    async def authenticate(token):
+        assert token == "verified_mock_token"
+        return "verified-user"
+
+    monkeypatch.setattr(papers, "_authenticated_user", authenticate)
+    monkeypatch.setattr(papers, "_RECOMMENDATION_CACHE", {"expires_at": 0.0, "results": [], "partial": False})
+    client = httpx.AsyncClient
+
+    def make_api(handler):
+        monkeypatch.setattr(
+            papers.httpx, "AsyncClient",
+            lambda **kwargs: client(transport=httpx.MockTransport(handler), **kwargs),
+        )
+        return TestClient(main.app, headers=AUTH)
+
+    return make_api
+
+
+def test_openalex_falls_back_to_primary_pdf_with_its_own_license():
+    item = papers._paper_search_item(oa_work(
+        1, best_oa_location={"is_oa": True, "license": "cc-by"},
+        primary_location={"is_oa": True, "pdf_url": "https://publisher.org/copy.pdf",
+                          "license": "cc-by-nc", "landing_page_url": "https://publisher.org/copy"},
+    ))
+    assert item["pdf_url"] == "https://publisher.org/copy.pdf"
+    assert item["landing_url"] == "https://publisher.org/copy"
+    assert item["license"] == "cc-by-nc"
+
+
+@pytest.mark.parametrize("invalid", [None, -1, True, "123"])
+def test_openalex_missing_or_invalid_citation_is_distinct_from_zero(invalid):
+    item = papers._paper_search_item(oa_work(1, cited_by_count=invalid))
+    assert item["cited_by_count"] == 0
+    assert item["citation_count_known"] is False
+    assert papers._paper_search_item(oa_work(1, cited_by_count=0))["citation_count_known"] is True
+
+
+def test_listing_preserves_distinct_missing_ids_and_handles_irregular_metadata(public_api):
+    rows = [
+        oa_work(1, id=None, doi="https://doi.org/10.1234/A", authorships=42, publication_year=True),
+        oa_work(2, id="", open_access=[], authorships=[None, {"author": {"display_name": "  Kim  "}}]),
+        {"id": None}, None, oa_work(3, open_access={"is_oa": False}),
+    ]
+    api = public_api(lambda request: httpx.Response(200, json={"results": rows, "meta": "unknown"}))
+    response = api.get("/api/public-papers/search?query=ETF")
+    assert response.status_code == 200
+    first, second = response.json()["results"]
+    assert first["id"] and second["id"] and first["id"] != second["id"]
+    assert first["landing_url"] == "https://doi.org/10.1234/A"
+    assert first["authors"] == [] and first["year"] is None
+    assert second["authors"] == ["Kim"]
+    assert response.json()["total"] == len(rows)
+
+
+def test_listing_suppresses_closed_or_unsupported_links():
+    item = papers._paper_search_item(oa_work(
+        1, best_oa_location={"is_oa": True, "pdf_url": "https://127.0.0.1/abc.pdf",
+                             "landing_page_url": "https://private.internal/abc"},
+        primary_location={"is_oa": False, "pdf_url": "https://publisher.org/paid.pdf"},
+    ))
+    assert item["pdf_url"] is None
+    assert item["landing_url"] == "https://openalex.org/W1"
+    closed = papers._paper_search_item(oa_work(1, open_access={"is_oa": False}))
+    assert not closed["is_open_access"] and closed["pdf_url"] is None
+
+
+def test_search_deduplicates_and_ranks_unknown_citations_after_verified_zero(public_api):
+    rows = [
+        oa_work(1, doi="https://doi.org/10.1234/abc", best_oa_location=None),
+        oa_work(2, doi="10.1234/ABC", cited_by_count=1),
+        oa_work(3), oa_work(4, cited_by_count=0),
+        oa_work(5, cited_by_count=4),
+    ]
+    api = public_api(lambda request: httpx.Response(200, json={"results": rows, "meta": {"count": 180}}))
+    body = api.get("/api/public-papers/search?query=ETF&sort=citations_desc").json()
+    assert [i["title"] for i in body["results"]] == ["Portfolio 5", "Portfolio 2", "Portfolio 4", "Portfolio 3"]
+    assert body["results"][1]["pdf_url"] == "https://publisher.org/2.pdf"
+    assert body["total"] == 180 and body["has_more"] is True
+
+
+def test_missing_total_keeps_pagination_available_up_to_page_limit(public_api):
+    rows = [oa_work(i) for i in range(100)]
+    api = public_api(lambda request: httpx.Response(200, json={"results": rows}))
+    body = api.get("/api/public-papers/search?query=ETF&page=2").json()
+    assert body["total"] == 200 and body["has_more"] is True
+    assert api.get("/api/public-papers/search?query=ETF&page=100").json()["has_more"] is False
+
+
+def test_partial_recommendations_refill_topics_and_preserve_status_on_cache_hit(public_api, monkeypatch):
+    calls = []
+    topics = [term for _, term in papers.RECOMMENDATION_TOPICS]
+
+    def reply(request):
+        topic = topics.index(request.url.params["search"])
+        calls.append(topic)
+        if topic == 0:
+            return httpx.Response(200, json={"results": [oa_work(1, doi="10.1234/alpha")]})
+        if topic == 1:
+            rows = [oa_work(2, doi="https://doi.org/10.1234/ALPHA"), oa_work(3), oa_work(4), oa_work(5)]
+            return httpx.Response(200, json={"results": rows})
+        return httpx.Response(429)
+
+    api = public_api(reply)
+    first = api.get("/api/public-papers/recommendations").json()
+    assert first["partial"] and not first["cached"]
+    assert [item["title"] for item in first["results"]] == ["Portfolio 1", "Portfolio 3", "Portfolio 4", "Portfolio 5"]
+    cached = api.get("/api/public-papers/recommendations").json()
+    assert cached["cached"] and cached["partial"] and len(calls) == 4
+    remaining = papers._RECOMMENDATION_CACHE["expires_at"] - papers.time.monotonic()
+    assert 0 < remaining <= papers.PARTIAL_RECOMMENDATION_TTL_SECONDS < papers.RECOMMENDATION_CACHE_TTL_SECONDS
+    monkeypatch.setitem(papers._RECOMMENDATION_CACHE, "expires_at", 0.0)
+    assert not api.get("/api/public-papers/recommendations").json()["cached"]
+    assert len(calls) == 8
+
+
+@pytest.mark.parametrize(("status", "expected", "advice"), [
+    (403, 502, "직접 추가"), (404, 502, "최신 주소"), (429, 503, "잠시 후"), (200, 422, "PDF 링크"),
+])
+def test_download_errors_offer_recovery(public_api, monkeypatch, status, expected, advice):
+    async def resolve(url):
+        return "https://1.1.1.1/p.pdf", "publisher.org"
+
+    monkeypatch.setattr(papers, "_resolve_public_target", resolve)
+    api = public_api(lambda request: httpx.Response(status, content=b"<html>Login required</html>"))
+    response = api.post("/api/public-papers/download", json={"url": "https://publisher.org/p.pdf"})
+    assert response.status_code == expected
+    assert advice in response.json()["detail"]
+
+
+def test_import_with_slow_source_has_total_deadline_and_cancels_download(public_api, monkeypatch):
+    cancelled = []
+
+    async def delayed_download(url):
+        try:
+            await asyncio.sleep(0.1)
+            return make_pdf()
+        except asyncio.CancelledError:
+            cancelled.append(url)
+            raise
+
+    monkeypatch.setattr(papers, "_download_external_pdf", delayed_download)
+    monkeypatch.setattr(papers, "DOWNLOAD_DEADLINE_SECONDS", 0.02, raising=False)
+    api = public_api(lambda request: pytest.fail("No real network requests"))
+    url = "https://publisher.org/slow.pdf"
+    response = api.post("/api/public-papers/download", json={"url": url})
+    assert response.status_code == 504 and "직접 추가" in response.json()["detail"]
+    assert cancelled == [url]

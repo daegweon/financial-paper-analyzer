@@ -2,7 +2,7 @@
  * PaperSignal self-directed learning: sourced paper fragments stay distinct from
  * static education. No analysis is recomputed and no paper-specific facts are invented.
  */
-import { juniorGuideSummary, screenPassedFindingCandidates } from "./junior-guide.ts";
+import { firstPaperCitation, juniorGuideSummary, screenPassedFindingCandidates } from "./junior-guide.ts";
 import type { JuniorEvidence, JuniorGuideResult } from "./junior-guide.ts";
 import { juniorRoleGuide } from "./junior-workflow.ts";
 import type { JuniorRole } from "./junior-workflow.ts";
@@ -29,38 +29,30 @@ function concise(value: unknown, max = 240) {
   const content = value.replace(/[\u0000-\u001F\u007F]+/g, " ").trim();
   return content.length > max ? content.slice(0, max - 1) + "…" : content;
 }
-function cited(list: JuniorEvidence[] | undefined): { page: number; quote: string } | null {
-  if (!Array.isArray(list)) return null;
-  const candidate = list.find((item) => item && Number.isSafeInteger(item.page) && item.page > 0 && concise(item.quote));
-  return candidate ? { page: candidate.page, quote: concise(candidate.quote, 240) } : null;
-}
-
 export function buildStudySteps(source: StudySource, role: JuniorRole): StudyStep[] {
   const guide = juniorGuideSummary(source);
-  const firstClaim = screenPassedFindingCandidates(source)[0];
-  const questionEvidence = cited(source.research_question_evidence);
-  const methodEvidence = cited(source.methodology?.evidence);
+  const firstClaim = guide.findings[0];
+  const questionEvidence = firstPaperCitation(source.research_question_evidence, source.page_count);
+  const methodEvidence = firstPaperCitation(source.methodology?.evidence, source.page_count);
   const methodExtract = [
-    guide.method.design && "연구 설계: " + guide.method.design,
-    guide.method.sample && "표본: " + guide.method.sample,
-    guide.method.period && "기간: " + guide.method.period,
+    guide.method.design, guide.method.sample, guide.method.period, guide.method.unit, guide.method.frequency,
   ].filter(Boolean).join(" · ");
   const roleGuide = juniorRoleGuide(role);
   return [
     { id: "question", title: "01 · 연구 질문 파악",
       task: "이 논문이 무엇을 검증하는지 한 문장으로 정리하고, 연구 대상을 구별하세요.",
       extracted: concise(guide.question), sourcePage: questionEvidence?.page ?? null,
-      sourceQuote: questionEvidence?.quote ?? "", evidenceNeeded: true },
+      sourceQuote: concise(questionEvidence?.quote), evidenceNeeded: true },
     { id: "method", title: "02 · 표본과 모형 이해",
-      task: "사용한 데이터·기간·모형과 주요 가정을 원문에서 확인하세요.",
+      task: guide.sampleCheck ?? "사용한 데이터·기간·모형과 주요 가정을 원문에서 확인하세요.",
       extracted: concise(methodExtract), sourcePage: methodEvidence?.page ?? null,
-      sourceQuote: methodEvidence?.quote ?? "", evidenceNeeded: true },
+      sourceQuote: concise(methodEvidence?.quote), evidenceNeeded: true },
     { id: "evidence", title: "03 · 실증 결과 대조",
       task: "결과의 방향과 크기를 읽고, 인용 페이지에서 표 주석·유의성과 연구 한계를 확인하세요.",
       extracted: concise(firstClaim?.claim), sourcePage: firstClaim?.page ?? null,
       sourceQuote: concise(firstClaim?.quote), evidenceNeeded: true },
     { id: "practice", title: "04 · 내 직무에 연결",
-      task: roleGuide.focus + " 연습 산출물: " + roleGuide.deliverable,
+      task: "직접 작성해 보세요 · " + roleGuide.deliverable,
       extracted: "", sourcePage: null, sourceQuote: "", evidenceNeeded: false },
   ];
 }
@@ -121,6 +113,17 @@ export function gradeStudyQuiz(questions: QuizQuestion[], answers: Record<string
   const answered = questions.filter((q) => Number.isInteger(answers[q.id]) && answers[q.id] >= 0 && answers[q.id] < q.options.length).length;
   const correct = questions.filter((q) => answers[q.id] === q.correctIndex).length;
   return { answered, correct, total: questions.length, complete: answered === questions.length };
+}
+
+/** Keep correct selections in memory. Retrying never erases the learner's best score. */
+export function prepareStudyRetry(questions: QuizQuestion[], answers: Record<string, number>) {
+  const retained: Record<string, number> = {};
+  const retryIds: string[] = [];
+  for (const question of questions) {
+    if (answers[question.id] === question.correctIndex) retained[question.id] = question.correctIndex;
+    else retryIds.push(question.id);
+  }
+  return { retained, retryIds };
 }
 
 const ROLE_KEYS: JuniorRole[] = ["wealth", "risk", "research", "product", "technology"];

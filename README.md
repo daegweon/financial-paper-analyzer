@@ -2,6 +2,8 @@
 
 Evidence-first financial research paper workspace.
 
+[2026-12-18 product update and verification](docs/PAPERSIGNAL_REFRESH_2026-12-18.md) covers library search, in-browser PDF text search, comparison, evidence review, learning, administration, accessibility and recovery. At the release check, the Railway trial had expired. New analysis, live search, automated imports and admin APIs require a running backend. Stored reports and original documents remain accessible through Supabase when it is available.
+
 ## Current project status and new-session handoff
 
 The canonical, continuously maintained project state, production commit/deployment IDs, architecture, completed work, known limitations, and next-session instructions are documented in [docs/PROJECT_HANDOFF.md](docs/PROJECT_HANDOFF.md). **Read this handoff first when continuing work in a new ChatGPT/Codex session.** It supersedes older dated release-status snapshots for the current state; historical runbooks remain available for their detailed procedures.
@@ -11,7 +13,7 @@ The canonical, continuously maintained project state, production commit/deployme
 - Frontend: Next.js on Vercel
 - API: Python FastAPI + PyMuPDF on Railway
 - Auth, PostgreSQL, private PDF Storage: Supabase (Seoul)
-- Source of truth: this private GitHub repository
+- Source of truth: this GitHub repository
 
 ## AI provider configuration
 

@@ -19,6 +19,7 @@ export type JuniorFinding = {
 
 export type JuniorGuideResult = {
   mode?: string;
+  page_count?: number;
   summary?: string;
   research_question?: string;
   methodology?: {
@@ -28,6 +29,11 @@ export type JuniorGuideResult = {
     empirical_strategy?: string;
     identification_strategy?: string;
     data_sources?: string[];
+    panel_dimensions?: {
+      observation_unit?: string;
+      observation_frequency?: string;
+      consistency_status?: string;
+    };
   };
   findings?: JuniorFinding[];
   limitations?: { description?: string }[];
@@ -59,13 +65,34 @@ const TERMS: GlossaryRule[] = [
   { label: "인과관계와 상관관계", meaning: "함께 움직인다는 사실만으로 한 변수가 다른 변수의 원인이라고 단정할 수는 없습니다.", check: "식별 전략·통제 변수·실험 또는 준실험 설계를 확인해 보세요.", pattern: /인과관계|상관관계|causal|endogen|identification.strateg/i },
 ];
 
-function validEvidence(evidence: unknown): JuniorEvidence[] {
-  if (!Array.isArray(evidence)) return [];
-  return evidence.filter((e): e is JuniorEvidence =>
-    Boolean(e && typeof e === "object" &&
-      Number.isInteger(e.page) && e.page > 0 &&
-      typeof e.quote === "string" && e.quote.trim().length > 0)
-  );
+// Stored analyses use placeholders in fields for which no source was found.
+export function paperText(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  return /^(확인\s*불가|미확인|정보\s*없음|원문에서 페이지 단위 근거를 확인하지 못했습니다\.?|N\/?A|none|null|unknown|not (?:available|reported|applicable)|[-–—])$/i.test(text) ? "" : text;
+}
+
+export function firstPaperCitation(evidence: unknown, pageCount?: number): JuniorEvidence | null {
+  if (!Array.isArray(evidence)) return null;
+  const match = evidence.find(item => item && Number.isSafeInteger(item.page) && item.page > 0
+    && (pageCount == null || (Number.isSafeInteger(pageCount) && item.page <= pageCount))
+    && paperText(item.quote));
+  return match ? { page: match.page, quote: match.quote.trim() } : null;
+}
+
+/** Keep the same eligibility rules in the reader, quiz and exported briefing. */
+export function findingReviewReasons(check: JuniorFinding["verification"], citation: JuniorEvidence | null): string[] {
+  const reasons: string[] = [];
+  if (!citation) reasons.push("PDF에서 대조할 수 있는 인용문과 페이지가 필요합니다.");
+  if (check?.numeric_supported === false || check?.unsupported_numeric_tokens?.length) {
+    reasons.push("인용문에서 확인되지 않은 숫자가 있습니다. 소수점과 단위를 확인하세요.");
+  }
+  if (check?.direction_consistent === false) reasons.push("추정치의 부호와 설명 방향이 다릅니다.");
+  if (check?.significance_supported === false) reasons.push("유의수준과 표 주석을 다시 대조하세요.");
+  if (!reasons.length && (check?.status !== "screen_passed" || check.numeric_supported !== true)) {
+    reasons.push("자동 대조가 끝나지 않았거나 수치 검증 기록이 없습니다.");
+  }
+  return reasons;
 }
 
 export function screenPassedFindingCandidates(result: JuniorGuideResult): Array<{
@@ -73,18 +100,11 @@ export function screenPassedFindingCandidates(result: JuniorGuideResult): Array<
   page: number;
   quote: string;
 }> {
-  return (result.findings ?? []).flatMap((finding) => {
-    const check = finding.verification;
-    if (
-      !check || check.status !== "screen_passed" ||
-      check.numeric_supported === false ||
-      check.direction_consistent === false ||
-      check.significance_supported === false ||
-      (check.unsupported_numeric_tokens?.length ?? 0) > 0 ||
-      !finding.claim?.trim()
-    ) return [];
-    const citation = validEvidence(finding.evidence)[0];
-    return citation ? [{ claim: finding.claim.trim(), page: citation.page, quote: citation.quote.trim() }] : [];
+  return (Array.isArray(result.findings) ? result.findings : []).flatMap((finding) => {
+    const claim = paperText(finding?.claim);
+    const citation = firstPaperCitation(finding?.evidence, result.page_count);
+    if (!claim || !citation || findingReviewReasons(finding.verification, citation).length) return [];
+    return [{ claim, ...citation }];
   });
 }
 
@@ -95,33 +115,43 @@ export function suggestedJuniorTerms(result: JuniorGuideResult): JuniorTerm[] {
     result.methodology?.design,
     result.methodology?.empirical_strategy,
     result.methodology?.identification_strategy,
-    ...(result.findings ?? []).map((item) => item.claim),
+    ...(Array.isArray(result.findings) ? result.findings : []).map((item) => item?.claim),
   ].filter(Boolean).join(" ").slice(0, 60_000);
   return TERMS.filter((item) => item.pattern.test(text))
     .slice(0, 6)
     .map(({ label, meaning, check }) => ({ label, meaning, check }));
 }
 
+const SAMPLE_CHECKS = new Map([
+  ["source_conflict", "논문 안에서 표본 수가 서로 다릅니다. 자료 수집 단계와 회귀분석 단계에서 제외된 관측치를 확인하세요."],
+  ["design_conflict", "패널의 균형 여부가 불분명합니다. 같은 기업을 매 기간 빠짐없이 관측했는지 확인하세요."],
+  ["mismatch", "기업 등 관측 대상 수와 기간 수를 곱한 값이 보고된 관측치 수와 다릅니다. 표본 제외 기준을 확인하세요."],
+  ["not_applicable_unbalanced", "관측 기간이 대상마다 다를 수 있습니다. 표에 보고된 실제 관측치 수를 확인하세요."],
+  ["not_applicable_repeated_cross_section", "시점마다 조사 대상이 달라질 수 있습니다. 시점별 표본 구성을 확인하세요."],
+]);
+
 export function juniorGuideSummary(result: JuniorGuideResult) {
-  const question = result.research_question?.trim() || "";
-  const summary = result.summary?.trim() || "";
   const method = result.methodology;
+  const panel = method?.panel_dimensions;
   const eligibleFindings = screenPassedFindingCandidates(result);
   const findings = eligibleFindings.slice(0, 3);
   const totalFindings = result.findings?.length ?? 0;
   const limitations = (result.limitations ?? [])
-    .map((entry) => entry.description?.trim())
+    .map((entry) => paperText(entry?.description))
     .filter((value): value is string => Boolean(value))
     .slice(0, 2);
 
   return {
-    question: question || null,
-    summary: summary || null,
+    question: paperText(result.research_question) || null,
+    summary: paperText(result.summary) || null,
+    sampleCheck: SAMPLE_CHECKS.get(panel?.consistency_status ?? "") ?? null,
     method: {
-      design: method?.design?.trim() || null,
-      sample: method?.sample?.trim() || null,
-      period: method?.period?.trim() || null,
-      strategy: method?.empirical_strategy?.trim() || null,
+      design: paperText(method?.design) || null,
+      sample: paperText(method?.sample) || null,
+      period: paperText(method?.period) || null,
+      unit: paperText(panel?.observation_unit) || null,
+      frequency: paperText(panel?.observation_frequency) || null,
+      strategy: paperText(method?.empirical_strategy) || null,
     },
     findings,
     reviewNeededFindingCount: Math.max(0, totalFindings - eligibleFindings.length),

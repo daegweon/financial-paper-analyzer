@@ -1,11 +1,12 @@
 "use client";
+
 import { useEffect, useState } from "react";
 import { betaGuideStorageKey } from "../lib/beta-ux";
 import styles from "./BetaGettingStarted.module.css";
 
-type Props = { userId: string; paperCount: number; readyCount: number; busy: boolean; onChoosePdf: () => void };
+type Props = { offline: boolean; userId: string; paperCount: number; readyCount: number; busy: boolean; onChoosePdf: () => void };
 
-export function BetaGettingStarted({ userId, paperCount, readyCount, busy, onChoosePdf }: Props) {
+export function BetaGettingStarted({ offline, userId, paperCount, readyCount, busy, onChoosePdf }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [ready, setReady] = useState(false);
   const key = betaGuideStorageKey(userId);
@@ -15,35 +16,36 @@ export function BetaGettingStarted({ userId, paperCount, readyCount, busy, onCho
     catch { setExpanded(true); }
     setReady(true);
   }, [key]);
-  function dismiss() {
-    setExpanded(false);
-    if (key) try { window.localStorage.setItem(key, "dismissed"); } catch { /* private browsing */ }
+
+  function toggle() {
+    setExpanded(!expanded);
+    if (!key) return;
+    try {
+      if (expanded) window.localStorage.setItem(key, "dismissed");
+      else window.localStorage.removeItem(key);
+    } catch { /* The guide works without persistent storage. */ }
   }
-  function reopen() {
-    setExpanded(true);
-    if (key) try { window.localStorage.removeItem(key); } catch { /* private browsing */ }
-  }
+
   return <section className={styles.panel + " no-print"} aria-label="PaperSignal 베타 시작 안내">
     <div className={styles.top}>
-      <div><span className={styles.eyebrow}>GETTING STARTED</span><h2>PaperSignal 처음 사용하기</h2></div>
+      <h2>PaperSignal 처음 사용하기</h2>
       {ready && <button type="button" aria-controls="papersignal-start-steps" aria-expanded={expanded}
-        className={styles.toggle} onClick={expanded ? dismiss : reopen}>
-        {expanded ? "안내 접기" : "사용법 보기"}</button>}
+        className={styles.toggle} onClick={toggle}>{expanded ? "안내 접기" : "사용법 보기"}</button>}
     </div>
-    {ready && expanded && <div id="papersignal-start-steps">
-      <p className={styles.intro}>금융논문을 업로드하고, AI 결과와 실제 원문을 대조한 뒤, 직무별 학습을 진행해 보세요.</p>
+    <div id="papersignal-start-steps" hidden={!ready || !expanded}>
       <ol className={styles.steps}>
-        <li><b>01 · 논문 PDF 추가</b><p>30MB 이하의 PDF를 업로드합니다. 개인정보나 사내 미공개 자료가 아닌 공개·비기밀 논문을 사용하세요.</p></li>
-        <li><b>02 · 분석과 출처 확인</b><p>논문을 열어 분석을 실행하고, 결과에 표시된 인용을 눌러 원본 PDF 페이지에서 확인합니다.</p></li>
-        <li><b>03 · 금융 실무에 연결</b><p>표·그래프 학습 카드와 직무별 학습 경로를 따라 읽고, 이해도 점검으로 기본 원칙을 확인합니다.</p></li>
+        <li><b>논문 추가하기</b><p>30MB 이하의 PDF를 올리거나 공개 논문을 검색해 보세요. {!offline && "공개 PDF 주소로도 가져올 수 있습니다."}</p></li>
+        <li><b>원문과 대조하기</b><p>{offline ? "본문 검색에서 원하는 표현을 찾아 해당 쪽을 여세요. 저장된 분석 " : "논문을 열고 분석을 시작하세요. "}결과 옆의 <strong>ⓘ</strong>를 누르면 인용문을 읽고 해당 PDF 페이지로 이동할 수 있습니다.</p></li>
+        <li><b>실무에 적용하기</b><p>표와 그래프에서 수치의 의미를 확인하세요. 내 직무에 맞는 학습 경로를 따라 읽고 문제를 풀어 보세요.</p></li>
       </ol>
       <div className={styles.actions}>
         {paperCount === 0
           ? <button type="button" disabled={busy} className={styles.primary} onClick={onChoosePdf}>첫 논문 PDF 선택</button>
           : <a className={styles.primary} href="#paper-library-heading">보관된 논문 보기 · {paperCount}편</a>}
-        <span className={styles.status}>{readyCount}편 분석 완료 · 결과는 원본과 대조해 주세요.</span>
+        <a className={styles.secondary} href="#paper-discovery-heading">공개 논문 둘러보기</a>
+        {readyCount > 0 && <span className={styles.status}>{readyCount}편 분석 완료</span>}
       </div>
-      <p className={styles.caution}>베타 안내: AI 결과는 전문가 검증이나 투자 자문을 대신하지 않습니다. 분석이 중단된 것처럼 보여도 서버 작업이 진행 중일 수 있으니 작업 상태를 먼저 확인하세요.</p>
-    </div>}
+      <p className={styles.caution}>공개된 비기밀 논문만 사용하세요. 개인정보나 사내 미공개 자료는 올리지 마세요. AI 분석은 학습용이며 투자 자문을 대신하지 않습니다. {!offline && "분석이 멈춘 것 같을 때는 먼저 작업 상태를 확인하세요."}</p>
+    </div>
   </section>;
 }

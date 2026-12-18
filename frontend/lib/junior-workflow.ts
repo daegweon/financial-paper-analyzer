@@ -5,7 +5,7 @@
  * explanations and role questions are STATIC learning content, not assertions
  * about a paper or a recommendation to trade any security.
  */
-import { juniorGuideSummary, screenPassedFindingCandidates } from "./junior-guide.ts";
+import { juniorGuideSummary, paperText } from "./junior-guide.ts";
 import type { JuniorGuideResult } from "./junior-guide";
 
 export type JuniorRole = "wealth" | "risk" | "research" | "product" | "technology";
@@ -106,11 +106,18 @@ const METHOD_RULES: MethodRule[] = [
     pattern: /fama[\s–-]*french|파마[\s-]*프렌치/i,
   },
   {
+    id: "value-at-risk", title: "VaR · 위험가치",
+    why: "특정 기간에 손실이 어느 수준을 넘어설 수 있는지 확률로 나타냅니다.",
+    assumption: "보유 기간과 신뢰수준, 손실 분포를 추정한 기간을 확인하세요.",
+    caution: "VaR를 넘는 손실도 발생합니다. 극단적인 손실 구간의 평균은 ES로 살펴봅니다.",
+    pattern: /\bVaR\b|\b[Vv]alue[\s-]+[Aa]t[\s-]+[Rr]isk\b|위험가치/,
+  },
+  {
     id: "var", title: "VAR / TVP-VAR",
     why: "여러 시계열 변수가 서로 시간차를 두고 영향을 주고받는 패턴을 분석합니다.",
     assumption: "시차 선택, 시계열 변환, 정상성 또는 안정성 조건을 살펴봐야 합니다.",
     caution: "변수 사이의 예측 관계만으로 구조적 인과관계가 성립하지는 않습니다.",
-    pattern: /\b(?:TVP[\s-]?VAR|VAR)\b|벡터자기회귀/i,
+    pattern: /\b(?:TVP[\s-]?)?VAR\b|벡터\s*자기회귀|\b[Vv]ector\s+[Aa]utoregressi(?:on|ve)\b/,
   },
   {
     id: "lasso", title: "LASSO",
@@ -124,7 +131,7 @@ const METHOD_RULES: MethodRule[] = [
     why: "정책이나 사건 전후의 변화를 비교집단과 나란히 비교해 효과를 추정합니다.",
     assumption: "특히 평행추세 가정과 처치·비교집단의 비교 가능성을 점검해야 합니다.",
     caution: "집단 간 추세가 원래 달랐다면 추정 결과를 정책 효과라고 단정하기 어렵습니다.",
-    pattern: /\b(?:difference[\s-]*in[\s-]*differences|diff[\s-]*in[\s-]*diff|DiD)\b|이중차분/i,
+    pattern: /\b(?:[Dd]ifferences?[\s-]*[Ii]n[\s-]*[Dd]ifferences?|[Dd]iff[\s-]*[Ii]n[\s-]*[Dd]iff|DiD|DID)\b|이중\s*차분/,
   },
   {
     id: "event-study", title: "사건연구(Event study)",
@@ -181,17 +188,19 @@ export function composeJuniorBrief(result: JuniorBriefSource, title: string, rol
   const guide = juniorGuideSummary(result);
   const questions = juniorRoleGuide(role);
   const roleLabel = roleOptions.find((item) => item.key === role)?.label ?? "자산관리·WM";
-  const selected = screenPassedFindingCandidates(result).slice(0, 2);
+  const selected = guide.findings.slice(0, 2);
   const methodology = [
     guide.method.design ? "연구 설계: " + cleanLine(guide.method.design) : null,
     guide.method.sample ? "표본: " + cleanLine(guide.method.sample) : null,
     guide.method.period ? "기간: " + cleanLine(guide.method.period) : null,
+    guide.method.unit ? "관측 단위: " + cleanLine(guide.method.unit) : null,
+    guide.method.frequency ? "관측 주기: " + cleanLine(guide.method.frequency) : null,
     guide.method.strategy ? "추정 방법: " + cleanLine(guide.method.strategy) : null,
   ].filter((v): v is string => Boolean(v));
   const sections = [
     "PaperSignal | 금융논문 1쪽 공유 브리핑 초안",
     "논문: " + (cleanLine(title) || "제목 미확인"),
-    ...(result.bibliographic?.doi ? ["DOI: " + cleanLine(result.bibliographic.doi)] : []),
+    ...(paperText(result.bibliographic?.doi) ? ["DOI: " + cleanLine(result.bibliographic?.doi)] : []),
     "확인 범위: 자동 추출 및 페이지 인용의 1차 대조. 독립 연구자 검증 전.",
     "",
     "[1] 연구 질문 · 논문에서 추출",
@@ -218,6 +227,7 @@ export function composeJuniorBrief(result: JuniorBriefSource, title: string, rol
     ...questions.questions.map((q) => "- " + q),
     "",
     "[전달 전 확인]",
+    ...(guide.sampleCheck ? ["표본 점검 · " + guide.sampleCheck] : []),
     "논문 원문 페이지·통계적 유의성·표본 조건을 다시 대조하세요.",
     "과거 연구 결과는 미래 수익·투자 성과를 보장하지 않습니다.",
     "이 초안은 투자 권유·상품 적합성 또는 준법 심사 결과가 아닙니다.",

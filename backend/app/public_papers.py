@@ -24,17 +24,19 @@ router = APIRouter(prefix="/api/public-papers", tags=["public-papers"])
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_PDF_PAGES = 300
 MAX_REDIRECTS = 3
+DOWNLOAD_DEADLINE_SECONDS = 45
 OPENALEX_URL = "https://api.openalex.org/works"
 USER_AGENT = "PaperSignal-PublicResearch/1.0"
 OPENALEX_PAGE_SIZE = 100
 RECOMMENDATION_CACHE_TTL_SECONDS = 15 * 60
+PARTIAL_RECOMMENDATION_TTL_SECONDS = 60
 RECOMMENDATION_TOPICS = (
     ("자산가격·금융시장", "asset pricing financial markets"),
     ("포트폴리오·위험관리", "portfolio optimization investment risk"),
     ("ETF·시장 미시구조", "exchange traded funds market microstructure"),
     ("거시경제·금리·환율", "interest rates exchange rates monetary policy"),
 )
-_RECOMMENDATION_CACHE: dict = {"expires_at": 0.0, "results": []}
+_RECOMMENDATION_CACHE: dict = {"expires_at": 0.0, "results": [], "partial": False}
 OPENALEX_SELECT = (
     "id,title,publication_year,publication_date,doi,authorships,"
     "best_oa_location,primary_location,open_access,cited_by_count"
@@ -166,8 +168,17 @@ async def _download_external_pdf(url: str) -> bytes:
                     location = response.headers.get("location", "")
                     if not location or hop == MAX_REDIRECTS:
                         raise HTTPException(status_code=422, detail="PDF 주소의 리디렉션이 너무 많습니다.")
-                    current, _ = _validate_public_https_url(urljoin(current, location))
+                    try:
+                        current, _ = _validate_public_https_url(urljoin(current, location))
+                    except ValueError:
+                        raise HTTPException(status_code=422, detail="PDF 제공처의 이동 주소가 올바르지 않습니다.")
                     continue
+                if response.status_code in (401, 403):
+                    raise HTTPException(status_code=502, detail="제공처에서 자동 다운로드를 허용하지 않습니다. 원문 페이지에서 PDF를 받아 직접 추가해 주세요.")
+                if response.status_code in (404, 410):
+                    raise HTTPException(status_code=502, detail="이 주소에서 PDF를 찾을 수 없습니다. 원문 페이지에서 최신 주소를 확인해 주세요.")
+                if response.status_code in (429, 503):
+                    raise HTTPException(status_code=503, detail="PDF 제공처의 요청이 많습니다. 잠시 후 다시 시도해 주세요.")
                 if response.status_code != 200:
                     raise HTTPException(status_code=502, detail="공개 PDF 원문을 다운로드하지 못했습니다.")
                 size = response.headers.get("content-length", "")
@@ -176,9 +187,11 @@ async def _download_external_pdf(url: str) -> bytes:
                 content = bytearray()
                 try:
                     async for chunk in response.aiter_bytes():
-                        content.extend(chunk)
-                        if len(content) > MAX_PDF_BYTES:
+                        if len(content) + len(chunk) > MAX_PDF_BYTES:
                             raise HTTPException(status_code=413, detail="30MB를 초과하는 PDF는 가져올 수 없습니다.")
+                        content.extend(chunk)
+                        if len(content) >= 5 and not content.startswith(b"%PDF-"):
+                            raise HTTPException(status_code=422, detail="PDF 파일로 바로 연결되는 주소가 필요합니다. 원문 페이지에서 PDF 링크를 복사해 주세요.")
                 except httpx.RequestError:
                     raise HTTPException(status_code=502, detail="PDF 다운로드 중 연결이 끊어졌습니다.")
                 result = bytes(content)
@@ -189,34 +202,101 @@ async def _download_external_pdf(url: str) -> bytes:
     raise HTTPException(status_code=502, detail="PDF 다운로드에 실패했습니다.")
 
 
+def _text(value: object, limit: int) -> str:
+    return value.strip()[:limit] if isinstance(value, str) else ""
+
+
+def _metadata_url(value: object) -> str | None:
+    # Filter unusable links before offering them to the browser. The download
+    # endpoint independently resolves and pins each destination, including redirects.
+    if isinstance(value, str) and value.strip():
+        try:
+            return _validate_public_https_url(value.strip())[0]
+        except HTTPException:
+            pass
+    return None
+
+
+def _doi_key(doi: str) -> str:
+    suffix = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", doi.casefold())
+    return suffix if re.fullmatch(r"10\.\d+/\S+", suffix) else ""
+
+
 def _paper_search_item(work: dict) -> dict:
-    best = work.get("best_oa_location")
-    primary = work.get("primary_location")
-    location = best if isinstance(best, dict) and best.get("is_oa") else None
-    if not location and isinstance(primary, dict) and primary.get("is_oa"):
-        location = primary
-    pdf_url = (location or {}).get("pdf_url")
-    if not isinstance(pdf_url, str) or not pdf_url.startswith("https://"):
-        pdf_url = None
+    oa = work.get("open_access")
+    oa_flag = oa.get("is_oa") if isinstance(oa, dict) else None
+    locations = [
+        source for source in (work.get("best_oa_location"), work.get("primary_location"))
+        if isinstance(source, dict) and source.get("is_oa") is True and oa_flag is not False
+    ]
+    # Keep the licence and original page tied to the actual PDF source.
+    location = locations[0] if locations else {}
+    pdf_url = None
+    for source in locations:
+        pdf_url = _metadata_url(source.get("pdf_url"))
+        if pdf_url:
+            location = source
+            break
+
     authors = []
-    for authorship in (work.get("authorships") or [])[:4]:
-        author = authorship.get("author") if isinstance(authorship, dict) else None
-        if isinstance(author, dict) and author.get("display_name"):
-            authors.append(str(author["display_name"])[:100])
-    oa = work.get("open_access") or {}
+    authorships = work.get("authorships")
+    if isinstance(authorships, list):
+        for authorship in authorships[:4]:
+            author = authorship.get("author") if isinstance(authorship, dict) else None
+            name = _text(author.get("display_name"), 100) if isinstance(author, dict) else ""
+            if name:
+                authors.append(name)
+
+    work_id = _text(work.get("id"), 150)
+    doi = _text(work.get("doi"), 250)
+    doi_key = _doi_key(doi)
+    doi_url = (_metadata_url(doi) or _metadata_url("https://doi.org/" + doi_key)) if doi_key else None
+    landing_url = _metadata_url(location.get("landing_page_url")) or doi_url or _metadata_url(work_id)
     citations = work.get("cited_by_count")
+    known = type(citations) is int and citations >= 0
+    year = work.get("publication_year")
     return {
-        "id": str(work.get("id") or "")[:150],
-        "title": str(work.get("title") or work.get("display_name") or "제목 없음")[:500],
-        "year": work.get("publication_year") if isinstance(work.get("publication_year"), int) else None,
-        "doi": str(work.get("doi") or "")[:250],
+        "id": work_id or doi_url or pdf_url or landing_url or "",
+        "title": _text(work.get("title"), 500) or _text(work.get("display_name"), 500) or "제목 없음",
+        "year": year if type(year) is int and 1000 <= year <= 9999 else None,
+        "doi": doi,
         "authors": authors,
-        "cited_by_count": citations if isinstance(citations, int) and not isinstance(citations, bool) else 0,
+        "cited_by_count": citations if known else 0,
+        "citation_count_known": known,
         "pdf_url": pdf_url,
-        "landing_url": str((location or {}).get("landing_page_url") or work.get("doi") or work.get("id") or "")[:2048],
-        "license": str((location or {}).get("license") or "미확인")[:80],
-        "is_open_access": bool(oa.get("is_oa")),
+        "landing_url": landing_url or "",
+        "license": _text(location.get("license"), 80) or "미확인",
+        "is_open_access": oa_flag is True or bool(locations),
     }
+
+
+def _unique_papers(items: list[dict], seen: set[str] | None = None, limit: int = OPENALEX_PAGE_SIZE) -> list[dict]:
+    """Keep upstream rank and prefer a usable copy when the same work recurs."""
+    seen = set() if seen is None else seen
+    positions: dict[str, int] = {}
+    results: list[dict] = []
+    for item in items:
+        if not item["id"]:
+            continue
+        keys = ["id:" + item["id"]]
+        if doi := _doi_key(item["doi"]):
+            keys.append("doi:" + doi)
+        if item["pdf_url"]:
+            keys.append("pdf:" + item["pdf_url"])
+        if any(key in seen for key in keys):
+            continue
+        index = next((positions[key] for key in keys if key in positions), None)
+        if index is None:
+            if len(results) == limit:
+                break
+            index = len(results)
+            results.append(item)
+        elif item["pdf_url"] and not results[index]["pdf_url"]:
+            results[index] = item
+        for key in keys:
+            positions[key] = index
+    seen.update(positions)
+    return results
 
 
 @router.get("/search")
@@ -268,9 +348,19 @@ async def search_papers(
         payload = response.json()
         if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
             raise ValueError("invalid OpenAlex response")
-        items = [_paper_search_item(work) for work in payload["results"] if isinstance(work, dict)][:OPENALEX_PAGE_SIZE]
-        count = (payload.get("meta") or {}).get("count", 0)
-        total = max(0, count) if isinstance(count, int) and not isinstance(count, bool) else 0
+        raw = payload["results"][:OPENALEX_PAGE_SIZE]
+        normalized = (_paper_search_item(work) for work in raw if isinstance(work, dict))
+        items = _unique_papers([item for item in normalized if item["is_open_access"]])
+        if sort == "citations_desc":
+            items.sort(key=lambda item: (not item["citation_count_known"], -item["cited_by_count"]))
+        # Provider totals refer to the upstream page, before filtering duplicates.
+        # If the count is absent, a full raw page can still lead to more results.
+        meta = payload.get("meta")
+        count = meta.get("count") if isinstance(meta, dict) else None
+        known = type(count) is int and count >= 0
+        offset = (page - 1) * OPENALEX_PAGE_SIZE
+        total = max(count if known else 0, offset + len(raw) if raw else 0)
+        has_more = page * OPENALEX_PAGE_SIZE < total if known else len(raw) == OPENALEX_PAGE_SIZE
     except (ValueError, TypeError, AttributeError):
         raise HTTPException(status_code=502, detail="공개 논문 검색 결과를 해석할 수 없습니다.")
     return {
@@ -280,7 +370,7 @@ async def search_papers(
         "per_page": OPENALEX_PAGE_SIZE,
         "sort": sort,
         "total": total,
-        "has_more": page < 100 and page * OPENALEX_PAGE_SIZE < total,
+        "has_more": bool(items) and page < 100 and has_more,
         "results": items,
     }
 
@@ -294,7 +384,7 @@ async def recommended_papers(
     now = time.monotonic()
     cached = _RECOMMENDATION_CACHE
     if cached["expires_at"] > now and cached["results"]:
-        return {"source": "OpenAlex", "results": cached["results"], "cached": True}
+        return {"source": "OpenAlex", "results": cached["results"], "cached": True, "partial": cached["partial"]}
 
     key = os.getenv("OPENALEX_API_KEY", "").strip()
     headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
@@ -325,7 +415,7 @@ async def recommended_papers(
         except (ValueError, TypeError):
             raise HTTPException(status_code=502, detail="공개 논문 추천 결과를 해석할 수 없습니다.")
         items = []
-        for work in payload["results"]:
+        for work in payload["results"][:25]:
             if not isinstance(work, dict):
                 continue
             item = _paper_search_item(work)
@@ -333,8 +423,6 @@ async def recommended_papers(
                 continue
             item["category"] = category
             items.append(item)
-            if len(items) == 3:
-                break
         return items
 
     try:
@@ -353,10 +441,8 @@ async def recommended_papers(
         if isinstance(batch, BaseException):
             failures.append(batch)
             continue
-        for item in batch:
-            if item["id"] not in seen:
-                seen.add(item["id"])
-                results.append(item)
+        # Apply the per-topic limit only after removing papers already shown.
+        results.extend(_unique_papers(batch, seen=seen, limit=3))
 
     if not results and failures:
         if any(isinstance(error, HTTPException) and error.status_code == 429 for error in failures):
@@ -365,8 +451,8 @@ async def recommended_papers(
     if not results:
         raise HTTPException(status_code=502, detail="현재 추천할 수 있는 공개 PDF 논문이 없습니다.")
 
-    _RECOMMENDATION_CACHE["results"] = results
-    _RECOMMENDATION_CACHE["expires_at"] = time.monotonic() + RECOMMENDATION_CACHE_TTL_SECONDS
+    ttl = PARTIAL_RECOMMENDATION_TTL_SECONDS if failures else RECOMMENDATION_CACHE_TTL_SECONDS
+    _RECOMMENDATION_CACHE.update(results=results, expires_at=time.monotonic() + ttl, partial=bool(failures))
     return {
         "source": "OpenAlex",
         "results": results,
@@ -384,7 +470,12 @@ async def download_paper(
     url = payload.get("url")
     if not isinstance(url, str):
         raise HTTPException(status_code=422, detail="PDF URL을 입력해 주세요.")
-    data = await _download_external_pdf(url.strip())
+    # HTTPX limits each individual read. Include DNS, redirects and all reads
+    # in a single deadline so a slow source cannot keep the import open.
+    try:
+        data = await asyncio.wait_for(_download_external_pdf(url.strip()), timeout=DOWNLOAD_DEADLINE_SECONDS)
+    except TimeoutError:
+        raise HTTPException(status_code=504, detail="PDF 다운로드 시간이 초과됐습니다. 다시 시도하거나 파일을 직접 추가해 주세요.")
     # Never cache the PDF or expose it in a public bucket: browser reuses its
     # existing authenticated private Storage upload and paper-metadata path.
     return Response(content=data, media_type="application/pdf", headers={"Cache-Control": "no-store"})

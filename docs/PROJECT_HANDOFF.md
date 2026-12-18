@@ -2,15 +2,18 @@
 
 > **Purpose:** This is the canonical continuity document for future ChatGPT/Codex sessions. Read it first before changing code, infrastructure, configuration, or production.
 >
-> **Last verified:** 2026-11-22 (Asia/Seoul)  
+> **Last verified:** 2026-12-18 (Asia/Seoul)<br>
 > **Repository:** [daegweon/financial-paper-analyzer](https://github.com/daegweon/financial-paper-analyzer)  
 > **Production URL:** https://financial-paper-analyzer.vercel.app  
-> **Latest application release:** Production includes the 2026-11-22 reader-scale correction and administrator-only workspace navigation (application release commit `1b543c07840e69873b74c90571226ca6a19c0b31`); later `main` commits are documentation closeout only. Verify the live main SHA and Vercel deployment before operational changes.  
-> Connected Vercel/Railway services deploy on main updates, including documentation-only commits. Always fetch the current main SHA and latest deployment IDs before changing or rolling back anything.
+> **Current product update** — [2026-12-18 changes, internal scoring, testing and restoration](PAPERSIGNAL_REFRESH_2026-12-18.md). Verify the live main SHA, Vercel aliases and the Railway services before operational changes. The November deployment summaries below are historical.
+>
+> **Availability** — The pre-update GitHub main and Vercel production were both at `8e1ebe50741a3ee64a39811c1f7713a439c11445`. The API and worker had already been removed on 2026-12-13. On 2026-12-18 Railway explicitly declined redeployment due to trial expiry. Supabase reported healthy. No subscription, secrets, migrations, analysis model or authorization grants were changed.
+>
+> **Recovery** — The previous commit is pinned on `backup/stable-2026-12-18`. The Git tag object is stored in [the release bundle](releases/stable-2026-12-18.bundle). Verify the ref on GitHub separately. Confirm both Railway services run the intended commit and verify real API and worker behavior once hosting is available.
 
 This document supersedes earlier release-status snapshots for the *current state*. Older dated documents remain useful as historical evidence and detailed runbooks; do not interpret their old deployment/PR status as current.
 
-## 0. Latest release note — 2026-11-22
+## 0. Previous release note — 2026-11-22
 
 - Reader-size control semantics were corrected: **100% is the default label and renders at the former 90% visual size**. The effective CSS scale is `readingScale / 100 - 0.1`; controls range from 90% to 150% in 10-point steps. Existing localStorage values from the previous 80–140 scale are migrated by adding 10 and marking `papersignal-reading-scale-version=2`, preserving the user's previous visual size.
 - The change was deployed to Production from the current release source and synchronized to `main`. GitHub Actions were not run; the Checks workflow is PR/workflow_dispatch-triggered, not push-triggered.
@@ -61,7 +64,7 @@ Non-negotiable quality principles:
 - Do not reduce overall analysis quality to improve a narrow metric.
 - Do not expose service-role keys, model API keys, or other server secrets in frontend code, browser storage, Git, logs, or this document.
 
-## 3. Current production state — verified 2026-11-22
+## 3. Historical production state — verified 2026-11-22
 
 ### GitHub
 
@@ -331,7 +334,7 @@ These cannot be honestly marked complete by code changes alone:
 7. **GitHub Actions billing:** account-level $0 budget / stop-usage protection could not be independently verified through the repository connector. Check GitHub account billing settings if Actions spend control is required.
 8. **Production Google OAuth regression:** earlier Preview sign-in/return-to-library flow was confirmed; repeat sign-in/sign-out on the canonical Production domain after the final release.
 
-### Confirmed current operational state
+### Historical operational state on 2026-11-22
 
 - GitHub `main`: contains the completed documentation closeout; query GitHub for the current HEAD. Application runtime remains unchanged from release commit `0c2e5b10`.
 - Vercel canonical Production: READY on the canonical alias. Query Vercel live for the current deployment ID.

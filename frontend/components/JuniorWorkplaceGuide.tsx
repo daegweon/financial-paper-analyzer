@@ -47,14 +47,13 @@ export function JuniorWorkplaceGuide({ result, paperTitle, userId, paperId, sour
 
   return <section className={styles.panel} aria-label="주니어를 위한 금융모형과 업무 활용 학습">
     <div className={styles.heading}>
-      <p className={styles.eyebrow}>FROM PAPER TO PRACTICE</p>
       <h3>이 논문을 금융 실무에 연결해 보기</h3>
-      <p>논문의 결과와 일반 금융 교육 내용을 분리해 학습합니다. 특정 상품이나 투자 결정을 권하지 않습니다.</p>
+      <p>관심 직무를 선택해 검토 질문을 바꾸고, 학습을 마친 뒤 브리핑 초안을 저장하세요.</p>
     </div>
 
     <div className={styles.methodSection}>
       <h4>이 금융모형은 왜 사용하나요?</h4>
-      <p className={styles.label}>검출 기준: 추출된 연구 설계·추정 방법의 명시적 용어. 아래 설명은 논문이 아닌 일반적인 모형 교육 내용입니다.</p>
+      {methods.length > 0 && <p className={styles.label}>방법론에서 찾은 용어를 바탕으로 모형의 일반적인 쓰임을 설명합니다.</p>}
       {methods.length ? <div className={styles.methodList}>
         {methods.map((method) => <details className={styles.methodCard} key={method.id}>
           <summary>{method.title}<span aria-hidden="true">＋</span></summary>
@@ -95,7 +94,7 @@ export function JuniorWorkplaceGuide({ result, paperTitle, userId, paperId, sour
 
     <div className={styles.briefSection}>
       <h4>논문 1쪽 공유 브리핑 초안</h4>
-      <p className={styles.label}>논문에서 추출한 원문 정보, 자동 1차 대조 통과 인용, 일반 직무 질문을 구분합니다. 길이는 논문 내용에 따라 1쪽을 넘을 수 있습니다.</p>
+      <p className={styles.label}>연구 질문과 방법, 원문 인용이 있는 핵심 결과 최대 2건, 직무별 검토 질문을 정리했습니다. 분량은 논문에 따라 달라집니다.</p>
       <details className={styles.briefDetails}>
         <summary>브리핑 내용 미리보기</summary>
         <textarea readOnly value={brief} rows={13} aria-label="논문 업무 공유 브리핑 초안" />
@@ -109,7 +108,7 @@ export function JuniorWorkplaceGuide({ result, paperTitle, userId, paperId, sour
         </button>
       </div>
       {copyStatus && <p role="status" className={styles.copyStatus}>{copyStatus}</p>}
-      <p className={styles.label}>복사된 내용에는 원문 페이지 번호와 직접 인용을 넣습니다. 독립 전문가 검증·투자 판단을 대신하지 않습니다.</p>
+      <p className={styles.label}>공유 전에 원문 인용과 페이지를 확인하세요. 초안은 학습용이며 특정 투자를 권유하지 않습니다.</p>
     </div>
 
 

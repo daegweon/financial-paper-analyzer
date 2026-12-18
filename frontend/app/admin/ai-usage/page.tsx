@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { db } from "../../../lib/supabase";
+import { money, costLabel, budgetUsage, budgetStatusLabel } from "../../../lib/admin-usage";
 import styles from "./page.module.css";
 
 type ModelUsage = {
@@ -53,10 +54,6 @@ type Summary = {
 
 function count(value: number) { return new Intl.NumberFormat("ko-KR").format(value); }
 
-function money(value: string | null) {
-  return value === null ? "미확정" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(Number(value));
-}
-
 function priceStatusLabel(value: string) {
   const labels: Record<string, string> = {
     free_tier_confirmed: "무료 등급 확인",
@@ -69,177 +66,257 @@ function priceStatusLabel(value: string) {
   return labels[value] ?? "기타";
 }
 
-function budgetStatusLabel(value: string) {
-  const labels: Record<string, string> = {
-    not_configured: "예산 미설정",
-    within_budget: "예산 범위 내",
-    exceeded: "예산 초과",
-    exceeded_with_incomplete_data: "예산 초과 · 집계 일부 누락",
-    exceeded_with_truncated_data: "예산 초과 · 조회 한도 도달",
-    incomplete_unknown_costs: "비용 미확정 이벤트 존재",
-    incomplete_truncated: "조회 한도 도달 · 전체 비용 미확인",
-  };
-  return labels[value] ?? "상태 확인 필요";
-}
+const api = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
+const forbiddenMessage = "관리자 권한이 확인되지 않았습니다. 일반 사용자에게는 AI 사용량과 비용 정보가 공개되지 않습니다.";
+const sessionMessage = "관리자 계정으로 다시 로그인해 주세요.";
 
 export default function AdminAIUsagePage() {
-  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
-  const [summary, setSummary] = useState<Summary | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [forbidden, setForbidden] = useState(false);
-  const [budgetInput, setBudgetInput] = useState("");
-  const [savingBudget, setSavingBudget] = useState(false);
-  const [budgetMessage, setBudgetMessage] = useState("");
-  const [signOutLoading, setSignOutLoading] = useState(false);
+  const [owner, setOwner] = useState<string | null>();
+  const [signingOut, setSigningOut] = useState(false);
+  const [authError, setAuthError] = useState("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    setForbidden(false);
+  useEffect(() => {
     try {
-      const { data, error: sessionError } = await db().auth.getSession();
-      if (sessionError) throw sessionError;
-      if (!data.session) throw new Error("관리자 계정으로 로그인해 주세요.");
-      const api = process.env.NEXT_PUBLIC_API_URL;
-      if (!api) throw new Error("API 주소가 설정되지 않았습니다.");
-      const response = await fetch(api.replace(/\/$/, "") + "/api/admin/ai-usage/summary?month=" + encodeURIComponent(month), {
-        headers: { Authorization: "Bearer " + data.session.access_token },
-        cache: "no-store",
+      // INITIAL_SESSION and subsequent sign-out/account changes come from the same stream.
+      // The server verifies privileges separately on every read and write.
+      const { data } = db().auth.onAuthStateChange((_event, session) => {
+        setOwner(session?.user.id ?? null);
+        setAuthError("");
       });
-      if (response.status === 403) {
-        setForbidden(true);
-        throw new Error("관리자 권한이 확인되지 않았습니다. 일반 사용자에게는 AI 사용량과 비용 정보가 공개되지 않습니다.");
-      }
-      if (!response.ok) throw new Error(response.status === 401 ? "로그인 세션이 만료됐습니다." : "관리자 사용량 정보를 불러오지 못했습니다.");
-      const payload = await response.json() as Summary;
-      setSummary(payload);
-      setBudgetInput(payload.monthly_budget_usd ?? "");
-    } catch (cause) {
-      setSummary(null);
-      setError((cause as Error).message || "조회 중 오류가 발생했습니다.");
-    } finally {
-      setLoading(false);
+      return () => data.subscription.unsubscribe();
+    } catch {
+      setAuthError("로그인 설정을 확인할 수 없습니다.");
     }
-  }, [month]);
+  }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  async function signOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      const { error } = await db().auth.signOut();
+      if (error) throw error;
+      window.location.assign("/");
+    } catch {
+      setAuthError("로그아웃하지 못했습니다. 다시 시도해 주세요.");
+      setSigningOut(false);
+    }
+  }
+
+  return <main className={styles.shell}>
+    <header className={styles.header}>
+      <div>
+        <p className={styles.eyebrow}>PaperSignal · 관리자</p>
+        <h1>AI 사용량 및 비용 관리</h1>
+      </div>
+      <div className={styles.headerActions}>
+        <Link className={styles.back} href="/">서비스로 돌아가기</Link>
+        {owner && <button type="button" className={styles.logout} onClick={() => void signOut()} disabled={signingOut}>
+          {signingOut ? "로그아웃 중…" : "로그아웃"}
+        </button>}
+      </div>
+    </header>
+    {authError && <p className={styles.error} role="alert">{authError}</p>}
+    {!authError && owner === undefined && <p role="status">로그인 상태를 확인하고 있습니다.</p>}
+    {owner === null && !signingOut && <p className={styles.notice} role="alert">{sessionMessage}</p>}
+    {owner && !signingOut && <Dashboard key={owner} owner={owner} />}
+  </main>;
+}
+
+function Dashboard({ owner }: { owner: string }) {
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [revision, setRevision] = useState(0);
+  const [loaded, setLoaded] = useState<{ summary: Summary; time: string } | null>(null);
+  const [error, setError] = useState("");
+  const [budgetInput, setBudgetInput] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [budgetMessage, setBudgetMessage] = useState("");
+  const saveRequest = useRef<AbortController | null>(null);
+  const validMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
+  const summary = loaded?.summary.month === month ? loaded.summary : null;
+  const loading = validMonth && !summary && !error;
+
+  useEffect(() => () => saveRequest.current?.abort(), []);
+
+  useEffect(() => {
+    if (!validMonth) return;
+    const request = new AbortController();
+    const { signal } = request;
+    async function load() {
+      let failure = "관리자 사용량 정보를 불러오지 못했습니다. 새로고침해 주세요.";
+      try {
+        if (!api) throw new Error();
+        const { data, error } = await db().auth.getSession();
+        if (signal.aborted) return;
+        if (error || !data.session || data.session.user.id !== owner) {
+          setError(sessionMessage);
+          return;
+        }
+        const response = await fetch(api + "/api/admin/ai-usage/summary?month=" + encodeURIComponent(month), {
+          signal, cache: "no-store", headers: { Authorization: "Bearer " + data.session.access_token },
+        });
+        if (response.status === 403) failure = forbiddenMessage;
+        if (response.status === 401) failure = sessionMessage;
+        if (!response.ok) throw new Error();
+        const payload = await response.json() as Summary;
+        if (signal.aborted) return;
+        if (payload.month !== month || payload.currency !== "USD" ||
+          !Array.isArray(payload.users) || !Array.isArray(payload.models)) throw new Error();
+        setLoaded({ summary: payload, time: new Date().toLocaleTimeString("ko-KR", { hour12: false }) });
+        setBudgetInput(payload.monthly_budget_usd ?? "");
+      } catch {
+        if (!signal.aborted) setError(failure);
+      }
+    }
+    void load();
+    return () => request.abort();
+  }, [owner, month, validMonth, revision]);
+
+  function refresh(nextMonth: string, message = "") {
+    setError("");
+    setLoaded(null);
+    setBudgetMessage(message);
+    setMonth(nextMonth);
+    setRevision(value => value + 1);
+  }
 
   async function saveBudget(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSavingBudget(true);
+    if (!api || saving || !summary || saveRequest.current) return;
+    const request = new AbortController();
+    const { signal } = request;
+    saveRequest.current = request;
+    setSaving(true);
     setBudgetMessage("");
     try {
-      const { data, error: sessionError } = await db().auth.getSession();
-      if (sessionError) throw sessionError;
-      if (!data.session) throw new Error("관리자 로그인이 필요합니다.");
-      const api = process.env.NEXT_PUBLIC_API_URL;
-      if (!api) throw new Error("API 주소가 설정되지 않았습니다.");
-      const response = await fetch(api.replace(/\/$/, "") + "/api/admin/ai-usage/budget", {
-        method: "POST",
+      const { data, error } = await db().auth.getSession();
+      if (signal.aborted) return;
+      if (error || !data.session || data.session.user.id !== owner) {
+        setLoaded(null);
+        setError(sessionMessage);
+        return;
+      }
+      const response = await fetch(api + "/api/admin/ai-usage/budget", {
+        signal, method: "POST",
         headers: { Authorization: "Bearer " + data.session.access_token, "Content-Type": "application/json" },
         body: JSON.stringify({ monthly_budget_usd: budgetInput }),
       });
-      if (response.status === 403) throw new Error("관리자 권한이 확인되지 않았습니다.");
-      if (!response.ok) throw new Error("월간 전체 예산을 저장하지 못했습니다.");
-      setBudgetMessage("월간 전체 AI 예산을 저장했습니다.");
-      await load();
-    } catch (cause) {
-      setBudgetMessage((cause as Error).message || "예산 저장에 실패했습니다.");
+      if (signal.aborted) return;
+      if (response.status === 401 || response.status === 403) {
+        setLoaded(null);
+        setError(response.status === 403 ? forbiddenMessage : sessionMessage);
+        return;
+      }
+      if (!response.ok) throw new Error();
+      refresh(month, "월간 전체 AI 예산을 저장했습니다.");
+    } catch {
+      if (!signal.aborted) setBudgetMessage("저장 결과를 확인하지 못했습니다. 새로고침해 현재 예산을 확인하세요.");
     } finally {
-      setSavingBudget(false);
+      saveRequest.current = null;
+      if (!signal.aborted) setSaving(false);
     }
   }
 
-  async function signOut() {
-    if (signOutLoading) return;
-    setSignOutLoading(true);
-    const { error } = await db().auth.signOut();
-    if (error) {
-      setError("로그아웃하지 못했습니다. 다시 시도해 주세요.");
-      setSignOutLoading(false);
-      return;
-    }
-    window.location.assign("/");
-  }
-
-  const budgetRatio = summary?.monthly_budget_usd && Number(summary.monthly_budget_usd) > 0
-    ? Number(summary.estimated_cost_usd) / Number(summary.monthly_budget_usd) * 100
-    : null;
-  const budgetProgress = budgetRatio === null ? null : Math.min(100, budgetRatio);
-
-  return (
-    <main className={styles.shell}>
-      <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>PAPERSIGNAL · ADMINISTRATION</p>
-          <h1>AI 사용량 및 비용 관리</h1>
-          <p>전체 서비스의 모델 호출량, 추정 비용과 월간 예산을 관리합니다.</p>
-        </div>
-        <div className={styles.headerActions}>
-          <Link className={styles.back} href="/">서비스로 돌아가기</Link>
-          <button type="button" className={styles.logout} onClick={() => void signOut()} disabled={signOutLoading}>
-            {signOutLoading ? "로그아웃 중…" : "로그아웃"}
+  return <>
+    <section className={styles.toolbar} aria-label="조회 조건">
+      <label htmlFor="month">조회 월 (UTC)</label>
+      <input id="month" type="month" required value={month} disabled={saving} onChange={event => refresh(event.target.value)} />
+      <button type="button" onClick={() => refresh(month)} disabled={loading || saving || !validMonth}>{loading ? "조회 중…" : "새로고침"}</button>
+      <span className={styles.updated} role="status">
+        {!validMonth ? "조회할 월을 선택해 주세요." : loading ? "월간 사용량을 불러오고 있습니다." :
+          summary ? summary.month + " · " + loaded?.time + " 조회" : ""}
+      </span>
+    </section>
+    {error && <p className={styles.error} role="alert">{error}</p>}
+    {budgetMessage && <p role="status" className={styles.message}>{budgetMessage}</p>}
+    {summary && <>
+      <UsageOverview summary={summary} />
+      <section className={styles.panel}>
+        <h2>서비스 전체 월간 AI 예산 설정</h2>
+        <p className={styles.subtle}>조회 월과 관계없이 매월 적용할 서비스 전체 기준액입니다. 예산을 초과해도 호출은 자동으로 중단되지 않습니다.</p>
+        <form className={styles.budgetForm} onSubmit={saveBudget}>
+          <label htmlFor="admin-monthly-budget">월간 전체 예산 (USD)</label>
+          <input id="admin-monthly-budget" type="number" min="0" max="1000000000" step="0.01" required
+            inputMode="decimal" disabled={saving} value={budgetInput}
+            onChange={event => { setBudgetInput(event.target.value); setBudgetMessage(""); }} />
+          <button type="submit" disabled={saving || !budgetInput.trim() ||
+            (summary.monthly_budget_usd !== null && Number(budgetInput) === Number(summary.monthly_budget_usd))}>
+            {saving ? "저장 중…" : "전체 예산 저장"}
           </button>
-        </div>
-      </header>
-
-      <section className={styles.toolbar} aria-label="조회 조건">
-        <label htmlFor="month">조회 월</label>
-        <input id="month" type="month" value={month} onChange={event => setMonth(event.target.value)} />
-        <button type="button" onClick={() => void load()} disabled={loading}>{loading ? "조회 중…" : "새로고침"}</button>
+        </form>
       </section>
+      <UsageDetails summary={summary} />
+      <p className={styles.subtle}>{summary.notice}</p>
+    </>}
+  </>;
+}
 
-      {error && <div className={forbidden ? styles.notice : styles.error} role="alert">{error}</div>}
+function UsageOverview({ summary }: { summary: Summary }) {
+  const usage = budgetUsage(summary);
+  const exceeded = summary.budget_status.startsWith("exceeded");
+  return <>
+    <section className={styles.cards} aria-label="전체 사용량 요약">
+      <article><span>월간 추정 비용</span><strong>{costLabel(summary)}</strong><small>비용 확인 {count(summary.known_cost_events)}건</small></article>
+      <article><span>월간 전체 예산</span><strong>{summary.monthly_budget_usd === null ? "미설정" : money(summary.monthly_budget_usd)}</strong><small>서비스 전체 기준</small></article>
+      <article><span>비용 미확정</span><strong>{count(summary.unknown_cost_events)}건</strong><small>추정 비용에서 제외</small></article>
+      <article><span>모델 호출</span><strong>{count(summary.event_count)}건</strong><small>성공 {count(summary.success_events)} · 실패 {count(summary.failed_events)}</small></article>
+      <article><span>성공률</span><strong>{summary.success_rate_percent === null ? "—" : summary.success_rate_percent.toFixed(1) + "%"}</strong>
+        <small>평균 응답 {summary.average_latency_ms === null ? "—" : count(summary.average_latency_ms) + " ms"}</small></article>
+      <article><span>확인된 토큰</span><strong>{summary.event_count && !summary.token_complete_events ? "미확정" : count(summary.total_tokens)}</strong><small>정보 누락 {count(summary.token_incomplete_events)}건</small></article>
+    </section>
+    <section className={styles.panel} data-over={exceeded}>
+      <div className={styles.panelTitle}><h2>월간 예산 상태</h2><strong>{budgetStatusLabel(summary.budget_status)}</strong></div>
+      {usage.ratio !== null && <div className={styles.track} role="progressbar" aria-label="확인된 월간 예산 사용률"
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, usage.ratio)} aria-valuetext={usage.text}>
+        <span style={{ width: Math.min(100, usage.ratio) + "%" }} />
+      </div>}
+      <p className={styles.subtle}>{usage.text}</p>
+      {summary.unknown_cost_events > 0 && <p className={styles.notice}>결제 등급, 가격표 또는 토큰 정보가 부족해 {count(summary.unknown_cost_events)}건의 비용을 확인하지 못했습니다. 실제 비용은 더 클 수 있습니다.</p>}
+      {summary.truncated && <p className={styles.notice}>조회 한도에 도달해 첫 {count(summary.event_count)}건만 집계했습니다. 모든 수치와 목록이 해당 범위에 한정됩니다.</p>}
+    </section>
+  </>;
+}
 
-      {summary && <>
-        <section className={styles.cards} aria-label="전체 사용량 요약">
-          <article className={styles.card}><span>월간 추정 비용</span><strong>{money(summary.estimated_cost_usd)}</strong><small>확인된 유료 사용분</small></article>
-          <article className={styles.card}><span>월간 전체 예산</span><strong>{money(summary.monthly_budget_usd)}</strong><small>서버 관리자 설정</small></article>
-          <article className={styles.card}><span>모델 호출 이벤트</span><strong>{count(summary.event_count)}</strong><small>성공 {count(summary.success_events)} · 실패 {count(summary.failed_events)}</small></article>
-          <article className={styles.card}><span>성공률</span><strong>{summary.success_rate_percent === null ? "—" : summary.success_rate_percent.toFixed(1) + "%"}</strong><small>전체 모델 호출 기준</small></article>
-          <article className={styles.card}><span>확인된 토큰</span><strong>{count(summary.total_tokens)}</strong><small>미확정 이벤트 {count(summary.token_incomplete_events)}</small></article>
-          <article className={styles.card}><span>평균 응답 시간</span><strong>{summary.average_latency_ms === null ? "—" : count(summary.average_latency_ms) + " ms"}</strong><small>기록된 모델 시도 기준</small></article>
-          <article className={styles.card}><span>비용 미확정 이벤트</span><strong>{count(summary.unknown_cost_events)}</strong><small>결제 등급·가격·토큰 미확인</small></article>
-        </section>
-
-        <section className={styles.panel}>
-          <h2>서비스 전체 월간 AI 예산 설정</h2>
-          <p className={styles.subtle}>관리자만 변경할 수 있는 전체 서비스 예산입니다. 사용자별·논문별 예산은 설정하지 않습니다.</p>
-          <form className={styles.budgetForm} onSubmit={saveBudget}>
-            <label htmlFor="admin-monthly-budget">월간 전체 예산 (USD)</label>
-            <input id="admin-monthly-budget" type="number" min="0" max="1000000000" step="0.01" required value={budgetInput} onChange={event => setBudgetInput(event.target.value)} />
-            <button type="submit" disabled={savingBudget || !budgetInput.trim()}>{savingBudget ? "저장 중…" : "전체 예산 저장"}</button>
-          </form>
-          {budgetMessage && <p className={styles.subtle} role="status">{budgetMessage}</p>}
-        </section>
-
-        <section className={styles.panel}>
-          <div className={styles.panelTitle}><h2>월간 예산 상태</h2><strong>{budgetStatusLabel(summary.budget_status)}</strong></div>
-          {budgetRatio !== null && <div className={styles.track} role="progressbar" aria-label="확인된 월간 예산 사용률" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetProgress ?? 0)}><span style={{ width: budgetProgress + "%" }} /></div>}
-          <p>{summary.monthly_budget_usd === null ? "월간 예산이 서버에 설정되지 않았습니다." : "확인된 비용 기준 " + (budgetRatio ?? 0).toFixed(1) + "% 사용"}</p>
-          {!summary.cost_coverage_complete && <p className={styles.notice}>일부 이벤트의 비용이 미확정입니다. 표시된 비용은 전체 청구액이 아니며 예산 사용률도 하한값입니다.</p>}
-          {summary.truncated && <p className={styles.notice}>조회 한도에 도달했습니다. 전체 월간 집계를 위해 서버 페이지네이션 한도를 확인해야 합니다.</p>}
-        </section>
-
-        <section className={styles.panel}>
-          <h2>모델별 사용량 및 비용</h2>
-          <div className={styles.tableWrap} tabIndex={0} aria-label="모델별 사용량 표"><table><thead><tr><th>제공사</th><th>모델</th><th>호출</th><th>성공</th><th>실패</th><th>토큰</th><th>평균 응답</th><th>단가 상태</th><th>단가 기준일</th><th>공식 가격표</th><th>비용 확인</th><th>미확정</th><th>추정 비용</th></tr></thead>
-            <tbody>{summary.models.map(item => <tr key={item.provider + "-" + item.model}><th>{item.provider}</th><td>{item.model}</td><td>{count(item.event_count)}</td><td>{count(item.success_events)}</td><td>{count(item.failed_events)}</td><td>{count(item.total_tokens)}{item.token_usage_incomplete_events ? "†" : ""}</td><td>{item.average_latency_ms === null ? "—" : count(item.average_latency_ms) + " ms"}</td><td>{Object.entries(item.cost_status_counts).map(([status, total]) => priceStatusLabel(status) + " " + count(total)).join(" / ") || "미확정"}</td><td>{item.price_effective_dates.join(", ") || "—"}</td><td>{item.price_sources.length ? item.price_sources.map((source,index) => <a key={source} href={source} target="_blank" rel="noreferrer">가격표 {index + 1}</a>) : "—"}</td><td>{count(item.known_cost_events)}</td><td>{count(item.unknown_cost_events)}</td><td>{money(item.estimated_cost_usd)}</td></tr>)}</tbody>
-          </table></div>
-          <p className={styles.subtle}>토큰 수 옆 † 표시는 해당 모델에 토큰 사용량이 누락된 시도가 있음을 의미합니다. 평균 응답 시간은 기록된 호출 시도 기준입니다.</p>
-        </section>
-
-        <section className={styles.panel}>
-          <h2>사용자별 내부 운영 집계</h2>
-          <p className={styles.subtle}>관리자 전용 식별자와 사용량입니다. 일반 사용자 화면과 API에는 제공하지 않습니다.</p>
-          <div className={styles.tableWrap} tabIndex={0} aria-label="사용자별 내부 운영 집계 표"><table><thead><tr><th>사용자 ID</th><th>호출</th><th>비용 확인</th><th>미확정</th><th>추정 비용</th></tr></thead>
-            <tbody>{summary.users.map(item => <tr key={item.user_id}><th><code>{item.user_id}</code></th><td>{item.event_count}</td><td>{item.known_cost_events}</td><td>{item.unknown_cost_events}</td><td>{money(item.estimated_cost_usd)}</td></tr>)}</tbody>
-          </table></div>
-        </section>
-        <p className={styles.disclaimer}>{summary.notice}</p>
-      </>}
-      {!summary && !loading && !error && <p className={styles.subtle}>관리자 정보를 불러오고 있습니다.</p>}
-    </main>
-  );
+function UsageDetails({ summary }: { summary: Summary }) {
+  const [shown, setShown] = useState(20);
+  return <>
+    <section className={styles.panel}>
+      <h2>모델별 사용량 및 비용</h2>
+      {!summary.models.length && <p className={styles.subtle}>이 달에 기록된 모델 호출이 없습니다.</p>}
+      {summary.models.map(model => <article key={model.provider + "-" + model.model} className={styles.model}>
+        <div className={styles.panelTitle}>
+          <h3>{model.provider} · {model.model}</h3><strong>추정 비용 {costLabel(model)}</strong>
+        </div>
+        <dl className={styles.metrics}>
+          <div><dt>호출</dt><dd>{count(model.event_count)}건</dd></div>
+          <div><dt>성공 / 실패</dt><dd>{count(model.success_events)} / {count(model.failed_events)}</dd></div>
+          <div><dt>평균 응답</dt><dd>{model.average_latency_ms === null ? "—" : count(model.average_latency_ms) + " ms"}</dd></div>
+          <div><dt>확인된 토큰</dt><dd>{model.token_usage_incomplete_events === model.event_count ? "미확정" : count(model.total_tokens)}</dd></div>
+          <div><dt>토큰 정보 누락</dt><dd>{count(model.token_usage_incomplete_events)}건</dd></div>
+          <div><dt>비용 확인 / 미확정</dt><dd>{count(model.known_cost_events)} / {count(model.unknown_cost_events)}</dd></div>
+        </dl>
+        <p className={styles.subtle}>{Object.entries(model.cost_status_counts).map(([status, total]) => priceStatusLabel(status) + " " + count(total) + "건").join(" · ") || "단가 미확정"}</p>
+        <div className={styles.sources}>
+          <span>단가 기준일 {model.price_effective_dates.join(", ") || "미확인"}</span>
+          {model.price_sources.filter(source => /^https:\/\//i.test(source)).map((source, index) =>
+            <a key={source} href={source} target="_blank" rel="noreferrer">공식 가격표 {index + 1} ↗</a>)}
+        </div>
+      </article>)}
+    </section>
+    <section className={styles.panel}>
+      <h2>사용자별 내부 운영 집계</h2>
+      <p className={styles.subtle}>{summary.users.length ? "관리자만 확인할 수 있는 사용자 ID와 사용량입니다." : "조회한 달의 사용자 기록이 없습니다."}</p>
+      {summary.users.slice(0, shown).map(item => <article key={item.user_id} className={styles.user}>
+        <code>{item.user_id}</code>
+        <dl className={styles.metrics}>
+          <div><dt>호출</dt><dd>{count(item.event_count)}건</dd></div>
+          <div><dt>비용 확인</dt><dd>{count(item.known_cost_events)}건</dd></div>
+          <div><dt>미확정</dt><dd>{count(item.unknown_cost_events)}건</dd></div>
+          <div><dt>추정 비용</dt><dd>{costLabel(item)}</dd></div>
+        </dl>
+      </article>)}
+      {summary.users.length > shown && <button type="button" className={styles.more} onClick={() => setShown(value => value + 20)}>
+        사용자 더 보기 · {count(shown)} / {count(summary.users.length)}명
+      </button>}
+    </section>
+  </>;
 }

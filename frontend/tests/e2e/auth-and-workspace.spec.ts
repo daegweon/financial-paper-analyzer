@@ -1,84 +1,12 @@
-import { expect, test, type Page } from "@playwright/test";
-
-const SUPABASE_REF = "hwmtayrecsfxernhssro";
-const SUPABASE_URL = `https://${SUPABASE_REF}.supabase.co`;
-const USER_ID = "11111111-1111-4111-8111-111111111111";
-const PAPER_ID = "22222222-2222-4222-8222-222222222222";
-
-async function seedAuthenticatedSession(page: Page) {
-  await page.addInitScript(({ userId, projectRef }) => {
-    // addInitScript runs on every navigation; seed only the first document.
-    if (sessionStorage.getItem("papersignal-e2e-session-seeded") === "1") return;
-    const encode = (value: object) =>
-      btoa(JSON.stringify(value)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
-    const now = Math.floor(Date.now() / 1000);
-    const accessToken = [
-      encode({ alg: "HS256", typ: "JWT" }),
-      encode({ sub: userId, aud: "authenticated", role: "authenticated", exp: now + 3600, iat: now }),
-      "e2e-signature",
-    ].join(".");
-    const user = {
-      id: userId,
-      aud: "authenticated",
-      role: "authenticated",
-      email: "papersignal-e2e@example.test",
-      app_metadata: { provider: "google", providers: ["google"] },
-      user_metadata: { full_name: "PaperSignal E2E" },
-      created_at: new Date().toISOString(),
-    };
-    localStorage.setItem(
-      `sb-${projectRef}-auth-token`,
-      JSON.stringify({
-        access_token: accessToken,
-        token_type: "bearer",
-        expires_in: 3600,
-        expires_at: now + 3600,
-        refresh_token: "e2e-refresh-token",
-        user,
-      }),
-    );
-    sessionStorage.setItem("papersignal-e2e-session-seeded", "1");
-  }, { userId: USER_ID, projectRef: SUPABASE_REF });
-
-  await page.route(`${SUPABASE_URL}/rest/v1/papers**`, route => {
-    if (route.request().method() === "GET") {
-      return route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
-    }
-    return route.continue();
-  });
-  await page.route(`${SUPABASE_URL}/rest/v1/analyses**`, route => {
-    if (route.request().method() === "GET") {
-      return route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
-    }
-    return route.continue();
-  });
-  await page.route(`${SUPABASE_URL}/rest/v1/analysis_jobs**`, route => {
-    if (route.request().method() === "GET") {
-      return route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
-    }
-    return route.continue();
-  });
-  await page.route(`${SUPABASE_URL}/storage/v1/object/sign/papers/**`, route =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ signedUrl: "https://storage.mock.papersignal.test/signed/fixture.pdf" }),
-    }),
-  );
-  await page.route("https://api.mock.papersignal.test/health", route =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ status: "ok", analysis_mode: "ai", ai_provider: "gemini" }),
-    }),
-  );
-}
+import { expect } from "@playwright/test";
+import { PAPER_ID, reportFixture, seedAuthenticatedSession, SUPABASE_URL, test, USER_ID } from "./workspace-fixtures";
 
 test("Google sign-in is visible in the first mobile viewport", async ({ page }) => {
   for (const viewport of [
     { width: 320, height: 640 },
     { width: 375, height: 667 },
     { width: 390, height: 844 },
+    { width: 768, height: 900 },
   ]) {
     await page.setViewportSize(viewport);
     await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -156,7 +84,6 @@ test("sign-out remains available on mobile, tablet and desktop", async ({ page }
   ).toBeNull();
 
   await page.reload();
-  await page.waitForTimeout(1000);
   await expect(page.getByRole("heading", { name: "다시 만나서 반갑습니다." })).toBeVisible();
   await expect(page.getByRole("button", { name: "로그아웃" })).toHaveCount(0);
   expect(unexpectedUserLookups).toBe(0);
@@ -180,7 +107,7 @@ test("PDF upload failure is visible and the upload control can be retried", asyn
       });
       return;
     }
-    await route.continue();
+    await route.fallback();
   });
 
   await page.goto("/");
@@ -223,7 +150,7 @@ test("analysis API failure is surfaced and the user can retry", async ({ page })
         }]),
       });
     }
-    return route.continue();
+    return route.fallback();
   });
   let analysisRequests = 0;
   await page.route("https://api.mock.papersignal.test/api/analyze/**", async route => {
@@ -236,7 +163,7 @@ test("analysis API failure is surfaced and the user can retry", async ({ page })
   });
 
   await page.goto("/");
-  await page.getByRole("button", { name: "E2E 금융논문" }).click();
+  await page.getByRole("button", { name: "E2E 금융논문" }).and(page.locator(`[data-paper-id="${PAPER_ID}"]`)).click();
   const analyze = page.getByRole("button", { name: "분석 시작 →" });
   await expect(analyze).toBeVisible();
   await analyze.click();
@@ -276,7 +203,7 @@ test("paper analysis opens as a full-width report with visible section navigatio
         }]),
       });
     }
-    return route.continue();
+    return route.fallback();
   });
   await page.unroute(`${SUPABASE_URL}/rest/v1/analyses**`);
   await page.route(`${SUPABASE_URL}/rest/v1/analyses**`, route => {
@@ -284,90 +211,10 @@ test("paper analysis opens as a full-width report with visible section navigatio
       return route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify([{
-          paper_id: PAPER_ID,
-          model: "gemini-3.5-flash-lite",
-          created_at: new Date().toISOString(),
-          result: {
-            mode: "llm",
-            analysis_version: "v6.4.2",
-            summary: "표본 기간 동안 주요 설명변수와 수익률 사이의 관계를 분석한 연구입니다.",
-            bibliographic: {
-              title: "E2E 금융논문",
-              authors: ["테스트 저자"],
-              year: "2026",
-              venue: "E2E Journal",
-              doi: "",
-              evidence: [{ page: 1, quote: "연구 목적과 데이터 설명" }],
-            },
-            research_question: "주요 설명변수가 자산 수익률과 어떤 관계를 가지는가?",
-            research_question_evidence: [{ page: 1, quote: "본 연구는 자산 수익률의 결정요인을 분석한다." }],
-            methodology: {
-              design: "패널 회귀분석",
-              sample: "기업 100개",
-              period: "2015~2024년",
-              data_sources: ["공개 재무자료"],
-              empirical_strategy: "고정효과 회귀",
-              identification_strategy: "통제변수 및 고정효과",
-              variables: [{
-                name: "C (비용)",
-                role: "설명변수",
-                definition: "기업의 운영 비용을 나타내는 변수입니다.",
-                evidence: [{ page: 2, quote: "C denotes the operating cost." }],
-              }, {
-                name: "C_cost (운영비용 별칭)",
-                role: "동일 변수의 별칭",
-                definition: "운영비용을 다른 이름으로 표기한 항목입니다.",
-                evidence: [{ page: 2, quote: "C denotes the operating cost." }],
-              }, {
-                name: "ROA",
-                role: "성과 변수",
-                definition: "총자산 대비 순이익 비율입니다.",
-                evidence: [{ page: 2, quote: "ROA is return on assets." }],
-              }],
-              equations: [
-                "L(C) = aCb + c",
-                "-E_P[log(pass_rate(C))] = α*C^-k",
-              ],
-              evidence: [{ page: 2, quote: "고정효과 모형을 추정한다." }],
-            },
-            findings: [{
-              claim: "주요 설명변수는 종속변수와 양(+)의 관계를 보였습니다.",
-              direction: "양(+)의 관계",
-              estimate: "0.12",
-              statistical_significance: "5% 수준",
-              table_reference: "Table 1",
-              model_or_column: "Model 1",
-              evidence: [{ page: 2, quote: "The coefficient is positive and significant." }],
-              verification: {
-                status: "screen_passed",
-                numeric_supported: true,
-                direction_consistent: true,
-                significance_supported: true,
-                unsupported_numeric_tokens: [],
-              },
-            }],
-            findings_coverage: {
-              status: "supported",
-              supported_findings_count: 1,
-              review_findings_count: 0,
-              empirical_result_signals_detected: true,
-              method: "fixture",
-            },
-            robustness_checks: [],
-            limitations: [{ description: "표본 범위가 제한적입니다." , evidence: [{ page: 2, quote: "The sample is limited." }] }],
-            implications: [],
-            hypotheses: [],
-            contributions: [],
-            keywords: ["패널", "수익률"],
-            evidence: [{ page: 1, quote: "연구 대상 및 기간" }],
-            warnings: [],
-            page_count: 2,
-          },
-        }]),
+        body: JSON.stringify([reportFixture()]),
       });
     }
-    return route.continue();
+    return route.fallback();
   });
 
   await page.route(`${SUPABASE_URL}/auth/v1/logout**`, route =>
@@ -381,7 +228,7 @@ test("paper analysis opens as a full-width report with visible section navigatio
   });
   expect(workspaceBeforeDiscovery).toBe(true);
   await expect(page.getByRole("heading", { name: "나의 연구 라이브러리" })).toBeVisible();
-  await page.getByRole("button", { name: "E2E 금융논문" }).click();
+  await page.getByRole("button", { name: "E2E 금융논문" }).and(page.locator(`[data-paper-id="${PAPER_ID}"]`)).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   const bounds = await dialog.boundingBox();
@@ -578,7 +425,7 @@ test("public-paper search and one-click import preserve user-owned PDF upload", 
       uploaded = true;
       return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify(paper) });
     }
-    return route.continue();
+    return route.fallback();
   });
   await page.route(`${SUPABASE_URL}/storage/v1/object/papers/**`, route => {
     storageAuthorized = route.request().headers()["authorization"]?.startsWith("Bearer ") ?? false;

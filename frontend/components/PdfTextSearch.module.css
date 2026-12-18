@@ -1,0 +1,14 @@
+.panel { margin: 18px 0; padding: clamp(14px, 2vw, 22px); border: 1px solid #cfddf3; border-radius: 14px; background: #f7faff; color: #142a49; text-align: left; overflow-wrap: anywhere; }
+.head,.filters,.panel h3 { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.head { justify-content:space-between; }
+.panel h3 { margin:0; font-size:17px; color:#163862; }
+.panel p { color:#465d7d; font-size:14px; line-height:1.6; margin:8px 0 0; }
+.panel button { padding:8px 12px; border:1px solid #b7c9e6; border-radius:9px; background:white; color:#194da5; font:inherit; font-size:14px; font-weight:600; min-height:42px; cursor:pointer; }
+.panel button:hover { border-color:#2052b5; }
+.panel button[aria-pressed=true], .head button:first-of-type { background:#2351c1; border-color:#2351c1; color:white; }
+.panel input { display:block; width:100%; margin:14px 0 10px; border:1px solid #adbed7; border-radius:10px; padding:12px; font-size:16px; color:#10294f; background:white; }
+.panel ol { margin:12px 0; padding:0; list-style:none; }
+.panel li { display:flex; gap:12px; align-items:flex-start; border-top:1px solid #d9e3f1; padding:12px 0; font-size:15px; line-height:1.6; }
+.panel li button { flex-shrink:0; }
+.panel mark { background:#ffe8a3; color:#142a49; }
+@media (max-width:540px) { .panel li { display:grid; justify-items:start; gap:6px; } .panel button { min-height:44px; } }
